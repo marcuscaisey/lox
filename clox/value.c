@@ -76,21 +76,18 @@ enum value_type value_type(value value)
 
 bool values_are_equal(value a, value b)
 {
-    if (value_type(a) != value_type(b))
+    if (a._type != b._type)
         return false;
-    switch (value_type(a)) {
-    case VALUE_NUMBER:
-        return value_as_number(a) == value_as_number(b);
-    case VALUE_BOOL:
-        return value_as_bool(a) == value_as_bool(b);
-    case VALUE_NONE:
-    case VALUE_NIL:
+    switch (a._type) {
+    case _VALUE_NUMBER:
+        return a._number == b._number;
+    case _VALUE_BOOL:
+        return a._bool == b._bool;
+    case _VALUE_NONE:
+    case _VALUE_NIL:
         return true;
-    case VALUE_STRING:
-    case VALUE_FUNCTION:
-    case VALUE_CLOSURE:
-    case VALUE_NATIVE_FUNCTION:
-        return value_as_object(a) == value_as_object(b);
+    case _VALUE_OBJECT:
+        return a._object == b._object;
     }
 }
 
