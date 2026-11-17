@@ -393,8 +393,9 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
         }
 
         case OP_EQUAL: {
-            value a = vm_stack_pop(vm);
-            value b = vm_stack_pop(vm);
+            value a = vm_stack_peek(vm, 0);
+            value b = vm_stack_peek(vm, 1);
+            vm_stack_pop_n(vm, 2);
             bool result = values_are_equal(a, b);
             vm_stack_push(vm, bool_value(result));
             break;
