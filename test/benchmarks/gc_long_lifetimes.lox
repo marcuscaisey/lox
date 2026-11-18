@@ -1,0 +1,44 @@
+// Covers the allocation and freeing of many objects, some with a long lifetime:
+//   * Create a large linked list of strings which will never be freed
+//   * Each loop iteration creates a bunch of nodes which will become garbage at the end of the body
+
+var liveNodes = 10000;
+var iterations = 1000;
+var garbagePerIteration = 5000;
+
+// TODO: use a class when we have them
+fun newNode(next, value) {
+  fun node(operation) {
+    switch (operation) {
+    case "next":
+      return next;
+    case "value":
+      return value;
+    }
+  }
+  return node;
+}
+
+var start = clock();
+var head = nil;
+for (var i = liveNodes - 1; i >= 0; i = i - 1) {
+  head = newNode(head, "live-" + string(i));
+}
+for (var i = 0; i < iterations; i = i + 1) {
+  for (var i = 0; i < garbagePerIteration; i = i + 1) {
+    newNode(nil, "dead-" + string(i * garbagePerIteration + i));
+  }
+}
+var elapsed = clock() - start;
+
+var node = head;
+for (var i = 0; i < liveNodes; i = i + 1) {
+   var got = node("value");
+   var want = "live-" + string(i);
+   if (got != want) {
+     error("node " + string(i) + " = " + string(got), ", want " + string(want));
+   }
+   node = node("next");
+}
+
+print elapsed;

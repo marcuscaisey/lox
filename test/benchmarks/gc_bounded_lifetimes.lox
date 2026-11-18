@@ -1,0 +1,59 @@
+// Covers the allocation and freeing of many objects with a bounded lifetime:
+//   * Create a ring buffer with bufferSize slots
+//   * Each loop iteration sets the next slot in the buffer to a new string
+//   * When the loop gets back around to a previously visited slot, the previous value is replaced,
+//     so each one has a lifetime of at most bufferSize iterations
+
+var iterations = 3000000;
+var bufferSize = 10000;
+
+// TODO: use a list here when we have them
+// clox has no lists yet, so each slot is a closure with next/payload upvalues
+fun newSlot(next) {
+  var value = nil;
+  fun slot(operation, operand) {
+    switch (operation) {
+      case "next":
+        return next;
+      case "value":
+        return value;
+      case "setNext":
+        next = operand;
+      case "setValue":
+        value = operand;
+    }
+  }
+  return slot;
+}
+
+var ringTail = newSlot(nil);
+var ringHead = ringTail;
+for (var i = 0; i < bufferSize - 1; i = i + 1) {
+  ringHead = newSlot(ringHead);
+}
+ringTail("setNext", ringHead);
+
+var currentSlot = ringHead;
+var start = clock();
+for (var i = 0; i < iterations; i = i + 1) {
+  currentSlot("setValue", "allocation-" + string(i) + "-payload");
+  currentSlot = currentSlot("next", nil);
+}
+var elapsed = clock() - start;
+
+// After the loop, currentSlot will point to the oldest value which is the iterations-bufferSize
+// string
+var oldestValueSlot = currentSlot;
+for (var i = iterations - bufferSize; i < iterations; i = i + 1) {
+  var got = currentSlot("value", nil);
+  var want = "allocation-" + string(i) + "-payload";
+  if (got != want) {
+    error("slot " + string(i % bufferSize) + " = " + string(got) + ", want " + string(want));
+  }
+  currentSlot = currentSlot("next", nil);
+}
+if (currentSlot != oldestValueSlot) {
+  error("current slot != oldest value slot after iterating over every slot");
+}
+
+print elapsed;

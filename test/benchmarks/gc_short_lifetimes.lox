@@ -1,0 +1,28 @@
+// Covers the allocation and freeing of many objects with a short lifetime:
+//   * Each loop iteration creates a new counter which becomes garbage at the end of the body
+
+var iterations = 30000000;
+
+fun makeCounter(value) {
+  fun counter() {
+    value = value + 1;
+    return value;
+  }
+  return counter;
+}
+
+var start = clock();
+var checksum = 0;
+for (var i = 0; i < iterations; i = i + 1) {
+  var counter = makeCounter(i);
+  checksum = checksum + counter();
+}
+var elapsed = clock() - start;
+
+// checksum should contain the sum of 1 + 2 + ... + n where n = iterations. This is n * (n + 1) / 2.
+var want = iterations * (iterations + 1) / 2;
+if (checksum != want) {
+  error("checksum = " + string(checksum) + ", want " + string(want));
+}
+
+print elapsed;
