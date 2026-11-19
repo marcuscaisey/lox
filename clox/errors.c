@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "line_number.h"
+#include "memory.h"
 #include "object.h"
 #include "vm.h"
 
@@ -144,9 +145,9 @@ void print_stack_trace(const struct frame *frames, size_t n, const char *source)
 {
     maybe_unset_semantic_styles();
 
-    line_number *lines = malloc(n * sizeof(*lines));
+    line_number *lines = xmalloc(n * sizeof(*lines));
     int max_line = 0;
-    const char **names = malloc(n * sizeof(*names));
+    const char **names = xmalloc(n * sizeof(*names));
     int max_name_len = 0;
     for (size_t i = 0; i < n; i++) {
         struct frame frame = frames[n - 1 - i];

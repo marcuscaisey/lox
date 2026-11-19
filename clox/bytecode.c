@@ -152,7 +152,7 @@ void bytecode_chunk_write(vm *vm, struct bytecode_chunk *chunk, uint8_t byte, li
             size_t current_size = DYNAMIC_ARRAY_SIZE(chunk->offset_lines, original_cap);
             chunk->offset_lines = vm_xrealloc(vm, chunk->offset_lines, current_size, target_size);
         } else {
-            chunk->offset_lines = realloc(chunk->offset_lines, target_size);
+            chunk->offset_lines = xrealloc(chunk->offset_lines, target_size);
         }
     }
     int offset = chunk->len;
