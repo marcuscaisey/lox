@@ -11,9 +11,10 @@
 #include "debug.h"
 #include "dynamic_array.h"
 #include "errors.h"
+#include "generic_map.h"
+#include "hash.h"
 #include "lexer.h"
 #include "line_number.h"
-#include "map.h"
 #include "object.h"
 #include "strings.h"
 #include "value.h"
@@ -268,8 +269,10 @@ typedef struct compiler {
     // Scope depth of the current token. 0 is global scope, 1 is inside a block at global scope, 2
     // is inside a block in that block, etc.
     int _scope_depth;
-    // Map from constant values to their index in the bytecode chunk's constants
-    map _constant_indexes;
+    // Map from number values (as `double *`) to their index in the bytecode chunk's constants
+    generic_map _number_constant_indexes;
+    // Map from string values (as `char *`) to their index in the bytecode chunk's constants
+    generic_map _string_constant_indexes;
     // Array of local variables in scope at the current token's position, ordered by the position of
     // their declaration in the source
     struct local *_locals;
@@ -291,6 +294,15 @@ typedef struct compiler {
     size_t _stack_depth;
     bool _in_loop; // Whether a loop is currently being compiled
     struct loop_state _loop_state; // State of the loop currently being compiled
+    double **_doubles; // Array of doubles allocated by the compiler
+    size_t _doubles_len; // Number of doubles
+    size_t _doubles_cap; // Number of doubles space has been allocated for
+    size_t **_size_ts; // Array of size_ts allocated by the compiler
+    size_t _size_ts_len; // Number of size_ts
+    size_t _size_ts_cap; // Number of size_ts space has been allocated for
+    char **_strs; // Array of strings allocated by the compiler
+    size_t _strs_len; // Number of strings
+    size_t _strs_cap; // // Number of strings space has been allocated for
 } compiler;
 
 static struct loop_state compiler_begin_loop(compiler *);
@@ -301,6 +313,30 @@ static void compiler_compile_stmt(compiler *);
 static void compiler_end_loop(compiler *, struct loop_state);
 static void compiler_finish_compiling_break_stmts(compiler *);
 static void compiler_finish_compiling_continue_stmts(compiler *);
+
+static hash hash_double_pointer(void *p)
+{
+    return hash_double(*(double *)p);
+}
+
+static bool equal_double_pointers(void *a, void *b)
+{
+    return *(double *)a == *(double *)b;
+}
+
+static hash hash_string_pointer(void *p)
+{
+    const char *s = p;
+    size_t len = strlen(s);
+    return hash_string(s, len);
+}
+
+static bool equal_string_pointers(void *a, void *b)
+{
+    const char *s1 = a;
+    const char *s2 = b;
+    return strcmp(s1, s2) == 0;
+}
 
 // Initialises `compiler` to compile using `parser` and write the compiled bytecode into `out`.
 // `parser` and `out` must remain valid until `compiler_deinit()` is called.
@@ -313,8 +349,19 @@ static void compiler_init(compiler *compiler, vm *vm, struct parser *parser,
     compiler->_mode = COMPILER_MODE_SCRIPT;
     compiler->_last_opcode = -1;
     compiler->_scope_depth = 0;
-    // Lifetime is same as compiler so no need for VM to manage
-    map_init(&compiler->_constant_indexes, false);
+    generic_map_init(&compiler->_number_constant_indexes, hash_double_pointer,
+                     equal_double_pointers);
+    generic_map_init(&compiler->_string_constant_indexes, hash_string_pointer,
+                     equal_string_pointers);
+    compiler->_doubles = NULL;
+    compiler->_doubles_len = 0;
+    compiler->_doubles_cap = 0;
+    compiler->_size_ts = NULL;
+    compiler->_size_ts_len = 0;
+    compiler->_size_ts_cap = 0;
+    compiler->_strs = NULL;
+    compiler->_strs_len = 0;
+    compiler->_strs_cap = 0;
     compiler->_locals = NULL;
     compiler->_local_count = 0;
     compiler->_locals_cap = 0;
@@ -330,7 +377,17 @@ static void compiler_init(compiler *compiler, vm *vm, struct parser *parser,
 // Frees the memory associated with `compiler`.
 static void compiler_deinit(compiler *compiler)
 {
-    map_deinit(compiler->_vm, &compiler->_constant_indexes);
+    generic_map_deinit(&compiler->_number_constant_indexes);
+    generic_map_deinit(&compiler->_string_constant_indexes);
+    for (double **p = compiler->_doubles; p < compiler->_doubles + compiler->_doubles_len; p++)
+        free(*p);
+    free(compiler->_doubles);
+    for (size_t **p = compiler->_size_ts; p < compiler->_size_ts + compiler->_size_ts_len; p++)
+        free(*p);
+    free(compiler->_size_ts);
+    for (char **p = compiler->_strs; p < compiler->_strs + compiler->_strs_len; p++)
+        free(*p);
+    free(compiler->_strs);
     free(compiler->_locals);
     free(compiler->_upvalue_sources);
     if (compiler->_in_loop) {
@@ -342,7 +399,7 @@ static void compiler_deinit(compiler *compiler)
 // Returns the offset which will be written to next in the output bytecode chunk.
 static bytecode_offset compiler_bytecode_offset(const compiler *compiler)
 {
-    return compiler->_out->len;
+    return compiler->_out->instructions_len;
 }
 
 // Writes `opcode` corresponding to `line` to the output bytecode chunk.
@@ -415,17 +472,58 @@ static void compiler_emit_operand(const compiler *compiler, uint8_t operand, lin
 // writes its index to the chunk.
 static void compiler_emit_constant_index(compiler *compiler, value v, line_number line)
 {
-    value index_value;
+#define CHECK_INDEX(index)                                                     \
+    if (index > bytecode_max_constant_index)                                   \
+        PARSER_REPORT_ERRORF(compiler->_parser, compiler->_parser->prev_token, \
+                             "max number of constants used (%" PRIu64 ")",     \
+                             (uint64_t)bytecode_max_constant_index + 1);
     size_t index;
-    if (map_get(&compiler->_constant_indexes, v, &index_value)) {
-        index = value_as_number(index_value);
-    } else {
+    switch (value_type(v)) {
+    case VALUE_NUMBER: {
+        double n = value_as_number(v);
+        void *cached_index;
+        if (generic_map_get(&compiler->_number_constant_indexes, &n, &cached_index)) {
+            index = *(size_t *)cached_index;
+            break;
+        }
         index = bytecode_chunk_add_constant(compiler->_vm, compiler->_out, v);
-        if (index > bytecode_max_constant_index)
-            PARSER_REPORT_ERRORF(compiler->_parser, compiler->_parser->prev_token,
-                                 "max number of constants used (%" PRIu64 ")",
-                                 (uint64_t)bytecode_max_constant_index + 1);
-        map_set(compiler->_vm, &compiler->_constant_indexes, v, number_value(index));
+        CHECK_INDEX(index);
+        double *key = malloc(sizeof(*key));
+        *key = n;
+        DYNAMIC_ARRAY_GROW(compiler->_doubles, compiler->_doubles_cap, compiler->_doubles_len + 1);
+        compiler->_doubles[compiler->_doubles_len++] = key;
+        size_t *value = malloc(sizeof(*value));
+        *value = index;
+        DYNAMIC_ARRAY_GROW(compiler->_size_ts, compiler->_size_ts_cap, compiler->_size_ts_len + 1);
+        compiler->_size_ts[compiler->_size_ts_len++] = value;
+        generic_map_set(&compiler->_number_constant_indexes, key, value);
+        break;
+    }
+    case VALUE_STRING: {
+        struct object_string *s = value_as_string(v);
+        void *cached_index;
+        if (generic_map_get(&compiler->_string_constant_indexes, s->data, &cached_index)) {
+            index = *(size_t *)cached_index;
+            break;
+        }
+        vm_push_root_object(compiler->_vm, (struct object *)s);
+        index = bytecode_chunk_add_constant(compiler->_vm, compiler->_out, v);
+        s = (struct object_string *)vm_pop_root_object(compiler->_vm);
+        CHECK_INDEX(index);
+        char *key = xstrndup(s->data, s->len);
+        DYNAMIC_ARRAY_GROW(compiler->_strs, compiler->_strs_cap, compiler->_strs_len + 1);
+        compiler->_strs[compiler->_strs_len++] = key;
+        size_t *value = malloc(sizeof(*value));
+        *value = index;
+        DYNAMIC_ARRAY_GROW(compiler->_size_ts, compiler->_size_ts_cap, compiler->_size_ts_len + 1);
+        compiler->_size_ts[compiler->_size_ts_len++] = value;
+        generic_map_set(&compiler->_string_constant_indexes, key, value);
+        break;
+    }
+    default:
+        index = bytecode_chunk_add_constant(compiler->_vm, compiler->_out, v);
+        CHECK_INDEX(index);
+        break;
     }
     bytecode_chunk_write_constant_index(compiler->_vm, compiler->_out, index, line);
 }
@@ -497,7 +595,7 @@ static void compiler_emit_pops(compiler *compiler, pop_count count, line_number 
         compiler_emit_opcode(compiler, OP_POP, line);
     } else {
         compiler_emit_opcode(compiler, OP_POP_N, line);
-        bytecode_write_pop_count(compiler->_vm, compiler->_out, count, line);
+        bytecode_chunk_write_pop_count(compiler->_vm, compiler->_out, count, line);
         // This is decremented in `compiler_emit_opcode()` for all other instructions. We need to
         // handle this one here because the effect on the stack depth is not static. We don't need
         // to worry about updating the output bytecode's max stack depth because this instruction
@@ -516,7 +614,7 @@ static void compiler_emit_close_upvalues(compiler *compiler, pop_count count, li
         compiler_emit_opcode(compiler, OP_CLOSE_UPVALUE, line);
     } else {
         compiler_emit_opcode(compiler, OP_CLOSE_UPVALUE_N, line);
-        bytecode_write_pop_count(compiler->_vm, compiler->_out, count, line);
+        bytecode_chunk_write_pop_count(compiler->_vm, compiler->_out, count, line);
     }
 }
 
@@ -810,6 +908,7 @@ static void compiler_compile_fun(compiler *compiler, enum function_type type, co
         } while (PARSER_MATCH(body_compiler._parser, TOKEN_COMMA));
         parser_expect(body_compiler._parser, TOKEN_RIGHT_PAREN);
     }
+    vm_push_root_chunk(compiler->_vm, &body);
     compiler_compile_block(&body_compiler);
     if (body_compiler._last_opcode != OP_RETURN) {
         compiler_emit_opcode(&body_compiler, OP_NIL, body_compiler._parser->prev_token.line);
@@ -822,11 +921,13 @@ static void compiler_compile_fun(compiler *compiler, enum function_type type, co
     free(name_copy);
 #endif
 
+    enum opcode opcode = body_compiler._upvalue_count > 0 ? OP_CLOSURE : OP_CONSTANT;
+    compiler_emit_opcode(compiler, opcode, line);
+    vm_pop_root_chunk(compiler->_vm);
     struct object_function *function =
         object_function_new(compiler->_vm, name, name_len, arity, body);
-    if (body_compiler._upvalue_count > 0) {
-        compiler_emit_opcode(compiler, OP_CLOSURE, line);
-        compiler_emit_constant_index(compiler, function_value(function), line);
+    compiler_emit_constant_index(compiler, function_value(function), line);
+    if (opcode == OP_CLOSURE) {
         compiler_emit_upvalue_count(compiler, body_compiler._upvalue_count, line);
         for (size_t i = 0; i < body_compiler._upvalue_count; i++) {
             struct upvalue_source source = body_compiler._upvalue_sources[i];
@@ -836,10 +937,6 @@ static void compiler_compile_fun(compiler *compiler, enum function_type type, co
             else
                 compiler_emit_upvalue_index(compiler, source.upvalue_index, line);
         }
-
-    } else {
-        compiler_emit_opcode(compiler, OP_CONSTANT, line);
-        compiler_emit_constant_index(compiler, function_value(function), line);
     }
 
 out_body_compiler_deinit:
@@ -998,9 +1095,9 @@ static void compiler_compile_string_literal_expr(compiler *compiler, enum preced
     // First and last characters are " so discount these from the length and start data 1 character
     // in
     struct token token = compiler->_parser->prev_token;
+    compiler_emit_opcode(compiler, OP_CONSTANT, compiler->_parser->prev_token.line);
     struct object_string *string =
         object_string_copy(compiler->_vm, token.start + 1, token.len - 2);
-    compiler_emit_opcode(compiler, OP_CONSTANT, compiler->_parser->prev_token.line);
     compiler_emit_constant_index(compiler, string_value(string),
                                  compiler->_parser->prev_token.line);
 }
@@ -1726,7 +1823,9 @@ bool compile(vm *vm, const char *source, struct bytecode_chunk *out)
     compiler compiler;
     compiler_init(&compiler, vm, &parser, out);
 
+    vm_push_root_chunk(vm, out);
     bool success = compiler_compile(&compiler);
+    vm_pop_root_chunk(vm);
 
     compiler_deinit(&compiler);
     parser_deinit(&parser);

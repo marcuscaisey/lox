@@ -100,75 +100,98 @@ const char *instruction_name(enum opcode opcode)
 
 void bytecode_chunk_init(struct bytecode_chunk *chunk, bool vm_managed)
 {
-    chunk->len = 0;
-    chunk->_cap = 0;
     chunk->instructions = NULL;
+    chunk->instructions_len = 0;
+    chunk->instructions_cap = 0;
     chunk->offset_lines = NULL;
+    chunk->offset_lines_len = 0;
+    chunk->offset_lines_cap = 0;
     chunk->constants = NULL;
     chunk->constants_len = 0;
-    chunk->_constants_cap = 0;
+    chunk->constants_cap = 0;
     chunk->final_local_names = NULL;
     chunk->final_local_names_len = 0;
-    chunk->_final_local_names_cap = 0;
+    chunk->final_local_names_cap = 0;
     chunk->max_stack_depth = 0;
-    chunk->_is_vm_managed = vm_managed;
+    chunk->is_vm_managed = vm_managed;
 }
 
 void bytecode_chunk_deinit(vm *vm, struct bytecode_chunk *chunk)
 {
     for (size_t i = 0; i < chunk->final_local_names_len; i++) {
         char *name = chunk->final_local_names[i];
-        if (chunk->_is_vm_managed)
+        if (chunk->is_vm_managed)
             vm_free(vm, name, strlen(name) + 1);
         else
             free(name);
     }
-    if (chunk->_is_vm_managed) {
+    if (chunk->is_vm_managed) {
         vm_free(vm, chunk->final_local_names,
-                DYNAMIC_ARRAY_SIZE(chunk->final_local_names, chunk->_final_local_names_cap));
-        vm_free(vm, chunk->instructions, DYNAMIC_ARRAY_SIZE(chunk->instructions, chunk->_cap));
-        vm_free(vm, chunk->offset_lines, DYNAMIC_ARRAY_SIZE(chunk->offset_lines, chunk->_cap));
-        vm_free(vm, chunk->constants, DYNAMIC_ARRAY_SIZE(chunk->constants, chunk->_constants_cap));
+                DYNAMIC_ARRAY_SIZE(chunk->final_local_names, chunk->final_local_names_cap));
+        vm_free(vm, chunk->instructions,
+                DYNAMIC_ARRAY_SIZE(chunk->instructions, chunk->instructions_cap));
+        vm_free(vm, chunk->offset_lines,
+                DYNAMIC_ARRAY_SIZE(chunk->offset_lines, chunk->offset_lines_cap));
+        vm_free(vm, chunk->constants, DYNAMIC_ARRAY_SIZE(chunk->constants, chunk->constants_cap));
     } else {
         free(chunk->final_local_names);
         free(chunk->instructions);
         free(chunk->offset_lines);
         free(chunk->constants);
     }
-    bytecode_chunk_init(chunk, chunk->_is_vm_managed);
+    bytecode_chunk_init(chunk, chunk->is_vm_managed);
 }
 
 void bytecode_chunk_write(vm *vm, struct bytecode_chunk *chunk, uint8_t byte, line_number line)
 {
-    size_t original_cap = chunk->_cap;
-    size_t target_len = chunk->len + 1;
-    if (chunk->_is_vm_managed)
-        VM_DYNAMIC_ARRAY_GROW(vm, chunk->instructions, chunk->_cap, target_len);
-    else
-        DYNAMIC_ARRAY_GROW(chunk->instructions, chunk->_cap, target_len);
-    if (chunk->_cap > original_cap) {
-        size_t target_size = DYNAMIC_ARRAY_SIZE(chunk->offset_lines, chunk->_cap);
-        if (chunk->_is_vm_managed) {
-            size_t current_size = DYNAMIC_ARRAY_SIZE(chunk->offset_lines, original_cap);
-            chunk->offset_lines = vm_xrealloc(vm, chunk->offset_lines, current_size, target_size);
-        } else {
-            chunk->offset_lines = xrealloc(chunk->offset_lines, target_size);
+    size_t target_instructions_len = chunk->instructions_len + 1;
+    size_t target_offset_lines_len = chunk->offset_lines_len + 1;
+    if (chunk->is_vm_managed) {
+        // GC can run between the allocations, when the buffers have different capacities.
+        if (target_instructions_len > chunk->instructions_cap) {
+            VM_DYNAMIC_ARRAY_GROW(vm, chunk->instructions, chunk->instructions_cap,
+                                  target_instructions_len);
+            GC_LOG("allocated bytecode chunk instructions array | addr=%p size=%zuB",
+                   (void *)chunk->instructions,
+                   vm_allocation_size(
+                       DYNAMIC_ARRAY_SIZE(chunk->instructions, chunk->instructions_cap)));
         }
+        if (target_offset_lines_len > chunk->offset_lines_cap) {
+            VM_DYNAMIC_ARRAY_GROW(vm, chunk->offset_lines, chunk->offset_lines_cap,
+                                  target_offset_lines_len);
+            GC_LOG("allocated bytecode chunk offset lines array | addr=%p size=%zuB",
+                   (void *)chunk->offset_lines,
+                   vm_allocation_size(
+                       DYNAMIC_ARRAY_SIZE(chunk->offset_lines, chunk->offset_lines_cap)));
+        }
+    } else {
+        DYNAMIC_ARRAY_GROW(chunk->instructions, chunk->instructions_cap, target_instructions_len);
+        DYNAMIC_ARRAY_GROW(chunk->offset_lines, chunk->offset_lines_cap, target_offset_lines_len);
     }
-    int offset = chunk->len;
-    chunk->instructions[offset] = byte;
-    chunk->offset_lines[offset] = line;
-    chunk->len++;
+    chunk->instructions[chunk->instructions_len++] = byte;
+    chunk->offset_lines[chunk->offset_lines_len++] = line;
 }
 
 size_t bytecode_chunk_add_constant(vm *vm, struct bytecode_chunk *chunk, value value)
 {
     size_t index = chunk->constants_len;
     size_t target_len = chunk->constants_len + 1;
-    if (chunk->_is_vm_managed)
-        VM_DYNAMIC_ARRAY_GROW(vm, chunk->constants, chunk->_constants_cap, target_len);
-    else
-        DYNAMIC_ARRAY_GROW(chunk->constants, chunk->_constants_cap, target_len);
+    if (chunk->is_vm_managed) {
+        if (target_len > chunk->constants_cap) {
+            if (value_is_object(value)) {
+                vm_push_root_object(vm, value_as_object(value));
+                VM_DYNAMIC_ARRAY_GROW(vm, chunk->constants, chunk->constants_cap, target_len);
+                value = object_value(vm_pop_root_object(vm));
+            } else {
+                VM_DYNAMIC_ARRAY_GROW(vm, chunk->constants, chunk->constants_cap, target_len);
+            }
+            GC_LOG("allocated bytecode chunk constants array | addr=%p size=%zuB",
+                   (void *)chunk->constants,
+                   vm_allocation_size(DYNAMIC_ARRAY_SIZE(chunk->constants, chunk->constants_cap)));
+        }
+    } else {
+        DYNAMIC_ARRAY_GROW(chunk->constants, chunk->constants_cap, target_len);
+    }
     chunk->constants[chunk->constants_len++] = value;
     return index;
 }
@@ -179,16 +202,26 @@ size_t bytecode_chunk_add_final_local_name(vm *vm, struct bytecode_chunk *chunk,
     size_t index = chunk->final_local_names_len;
     size_t target_len = chunk->final_local_names_len + 1;
     char *name_copy;
-    if (chunk->_is_vm_managed) {
-        VM_DYNAMIC_ARRAY_GROW(vm, chunk->final_local_names, chunk->_final_local_names_cap,
-                              target_len);
-        name_copy = vm_xmalloc(vm, len + 1);
+    size_t name_size = len + 1;
+    if (chunk->is_vm_managed) {
+        if (target_len > chunk->final_local_names_cap) {
+            VM_DYNAMIC_ARRAY_GROW(vm, chunk->final_local_names, chunk->final_local_names_cap,
+                                  target_len);
+            GC_LOG("allocated bytecode chunk final local names array | addr=%p size=%zuB",
+                   (void *)chunk->final_local_names,
+                   vm_allocation_size(
+                       DYNAMIC_ARRAY_SIZE(chunk->final_local_names, chunk->final_local_names_cap)));
+        }
+        name_copy = vm_xmalloc(vm, name_size);
     } else {
-        DYNAMIC_ARRAY_GROW(chunk->final_local_names, chunk->_final_local_names_cap, target_len);
-        name_copy = xmalloc(len + 1);
+        DYNAMIC_ARRAY_GROW(chunk->final_local_names, chunk->final_local_names_cap, target_len);
+        name_copy = xmalloc(name_size);
     }
     memcpy(name_copy, name, len);
     name_copy[len] = '\0';
+    if (chunk->is_vm_managed)
+        GC_LOG("allocated bytecode chunk final local name '%s' | addr=%p size=%zuB", name_copy,
+               (void *)name_copy, vm_allocation_size(name_size));
     chunk->final_local_names[chunk->final_local_names_len++] = name_copy;
     return index;
 }

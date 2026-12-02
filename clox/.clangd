@@ -1,9 +1,20 @@
 Diagnostics:
   Includes:
     IgnoreHeader:
-      - '_ctype\.h$'
-      - '_inttypes\.h$'
-      - '_stdio\.h$'
-      - '_stdlib\.h$'
-      - '_string\.h$'
-      - '_time\.h$'
+      # These are suggested to be included but we already include their public
+      # versions
+      - _ctype\.h
+      - _inttypes\.h
+      - _stdio\.h
+      - _stdlib\.h
+      - _string\.h
+      - _time\.h
+---
+If:
+  PathMatch: compiler.c
+Diagnostics:
+  Includes:
+    IgnoreHeader:
+      # This is suggested to be included but we already include <inttypes.h>
+      # which is defined by the C standard to include it as well
+      - stdint\.h

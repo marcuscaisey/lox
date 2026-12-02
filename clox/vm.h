@@ -5,9 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "bytecode.h"
 #include "line_number.h"
-#include "map.h"
 #include "value.h"
+#include "value_map.h"
 #include "vm_fwd.h" // IWYU pragma: export
 
 // Runtime representation of a frame as defined in bytecode.h.
@@ -15,12 +16,14 @@ struct frame {
     // Function called if this frame was created for a function call, otherwise `NULL`
     struct object_function *function;
     // Internal fields below, do not use.
-    const struct bytecode_chunk *_chunk; // Bytecode chunk being executed
+
+    // Bytecode chunk being executed.
+    // If this frame was created for a function call, then this points to the function's body.
+    struct bytecode_chunk *_chunk;
     uint8_t *_ip; // Pointer to the next byte to be read from the instructions (instruction pointer)
     size_t _stack_offset; // Index in the VM's value stack where this frame's value stack begins
-    // Array of upvalues associated with the closure called if this frame was created for a closure
-    // call, otherwise `NULL`
-    struct object_upvalue **_upvalues;
+    // Closure called if this frame was created for a closure call, otherwise `NULL`
+    struct object_closure *_closure;
 };
 
 // Returns the line associated with the last instruction read in this frame.
@@ -30,16 +33,34 @@ line_number frame_last_instruction_line(const struct frame *frame);
 // Must be initialised with `vm_init()` before use and deinitialised with `vm_deinit()` after use.
 struct vm {
     // Internal fields below, do not use.
-    struct object *_objects; // Head of the linked list of objects
-    size_t _allocated_bytes; // Total number of bytes of VM managed memory allocated
-    // Total number of bytes of VM managed memory that have to be allocated before the next GC cycle
-    // is triggered
-    size_t _next_gc_bytes;
-    bool _is_gc_enabled;
-    // Stack of reachable objects which haven't had their references traced
+    unsigned char *_heap_start; // Pointer to the start of the VM managed memory region
+    // Pointer to the address just after the end of the VM managed memory region
+    unsigned char *_heap_end;
+    // Pointer to the start of the from-space region of VM managed memory
+    unsigned char *_from_space_start;
+    // Pointer to the start of the to-space region of VM managed memory
+    unsigned char *_to_space_start;
+    // Pointer to the address just after the end of the to-space region of VM managed memory
+    unsigned char *_to_space_end;
+    // Pointer into the to-space region of VM managed memory where the next allocation will start
+    unsigned char *_free_space_start;
+    // Stack of objects in the to-space which haven't had their references copied over
     struct object **_grey_objects;
     size_t _grey_objects_len; // Number of grey objects
-    size_t _grey_objects_cap; // Numbre of grey objects space has been allocated for
+    size_t _grey_objects_cap; // Number of grey objects space has been allocated for
+    // Stack of strings that can't be garbage collected (see `vm_push_root_string()`)
+    struct _root_string *_root_strings;
+    size_t _root_strings_len; // Number of root strings
+    size_t _root_strings_cap; // Number of root strings space has been allocated for
+    // Stack of objects that can't be garbage collected (see `vm_push_root_object()`)
+    struct object **_root_objects;
+    size_t _root_objects_len; // Number of root objects
+    size_t _root_objects_cap; // Number of root objects space has been allocated for
+    // Stack of chunks whose owned data and constant objects can't be garbage collected (see
+    // `vm_push_root_chunk()`)
+    struct bytecode_chunk **_root_chunks;
+    size_t _root_chunks_len; // Number of root objects
+    size_t _root_chunks_cap; // Number of root objects space has been allocated for
     struct frame *_frames; // Stack of frames for active bytecode executions
     size_t _frames_len; // Number of active frames
     size_t _frames_cap; // Number of actives frames space has been allocated for
@@ -49,7 +70,7 @@ struct vm {
     value *_stack;
     size_t _stack_cap; // Number of elements space has been allocated for in the value stack
     value *_stack_top; // Points to where the next element will be pushed on the value stack
-    map _strings; // Interned strings
+    value_map _strings; // Interned strings
     // Array of global variables.
     // Must only be appended to via `vm_add_global()`.
     struct _global *_globals;
@@ -59,11 +80,10 @@ struct vm {
     // The list is sorted in descending VM stack index order.
     struct object_upvalue *_open_upvalues;
     // Array where each element stores whether the local variable (if any) at the same index in the
-    // value stack is a final variable. If it is, then the element is the variable name. Otherwise,
-    // the element is `NULL`.
+    // value stack is a final variable. If it is, then the element is the index of the variable
+    // name in the current frame's chunk. Otherwise, the element is `-1`.
     // The size of this array mirrors the value stack.
-    const char **_final_local_names;
-    int64_t _interpret_calls; // Number of times `vm_interpret()` has been called.
+    final_local_name_index *_final_local_name_indexes;
 };
 
 // Initialises `vm` for use.

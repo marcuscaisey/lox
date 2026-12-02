@@ -16,11 +16,11 @@
 #include "dynamic_array.h"
 #include "errors.h"
 #include "line_number.h"
-#include "map.h"
 #include "memory.h"
 #include "object.h"
 #include "strings.h"
 #include "value.h"
+#include "value_map.h"
 #include "vm_internal.h"
 
 line_number frame_last_instruction_line(const struct frame *frame)
@@ -38,36 +38,40 @@ static size_t frame_vm_stack_index(const struct frame *frame, stack_index index)
     return frame->_stack_offset + index;
 }
 
-// Number of bytes of VM managed memory that have to be allocated before the first GC cycle is
-// triggered
-static const size_t first_gc_bytes = 1024 * 1024;
-
 void vm_init(vm *vm)
 {
-    vm->_objects = NULL;
-    vm->_allocated_bytes = 0;
-    vm->_next_gc_bytes = first_gc_bytes;
-    vm->_is_gc_enabled = true;
+    vm->_heap_start = NULL;
+    vm->_heap_end = NULL;
+    vm->_from_space_start = NULL;
+    vm->_to_space_start = NULL;
+    vm->_to_space_end = NULL;
+    vm->_free_space_start = NULL;
     vm->_grey_objects = NULL;
     vm->_grey_objects_len = 0;
     vm->_grey_objects_cap = 0;
+    vm->_root_strings = NULL;
+    vm->_root_strings_len = 0;
+    vm->_root_strings_cap = 0;
+    vm->_root_objects = NULL;
+    vm->_root_objects_len = 0;
+    vm->_root_objects_cap = 0;
+    vm->_root_chunks = NULL;
+    vm->_root_chunks_len = 0;
+    vm->_root_chunks_cap = 0;
     vm->_frames = NULL;
     vm->_frames_len = 0;
     vm->_frames_cap = 0;
     vm->_stack = NULL;
     vm->_stack_cap = 0;
     vm->_stack_top = NULL;
-    map_init(&vm->_strings, false); // Lifetime is same as VM so no need for it to manage
+    value_map_init(&vm->_strings, false); // Lifetime is same as VM so no need for it to manage
     vm->_globals = NULL;
     vm->_globals_len = 0;
     vm->_globals_cap = 0;
     vm->_open_upvalues = NULL;
-    vm->_final_local_names = NULL;
-    vm->_interpret_calls = 0;
+    vm->_final_local_name_indexes = NULL;
 
     // Define built-in functions
-    // Disable GC while we're creating the objects to avoid triggering needless collections
-    vm->_is_gc_enabled = false;
     DYNAMIC_ARRAY_GROW(vm->_globals, vm->_globals_cap, builtin_functions_len);
     for (size_t i = 0; i < builtin_functions_len; i++) {
         struct builtin_function function = builtin_functions[i];
@@ -78,24 +82,21 @@ void vm_init(vm *vm)
         global_init(global, function.name, name_len);
         global->value = native_function_value(function_object);
     }
-    vm->_is_gc_enabled = true;
 }
 
 void vm_deinit(vm *vm)
 {
-    struct object *object = vm->_objects;
-    while (object != NULL) {
-        struct object *next = object->next;
-        object_free(vm, object);
-        object = next;
-    }
+    free(vm->_heap_start);
+    free(vm->_root_strings);
+    free(vm->_root_objects);
+    free(vm->_root_chunks);
     free(vm->_frames);
     free(vm->_stack);
-    map_deinit(vm, &vm->_strings);
+    value_map_deinit(vm, &vm->_strings);
     for (size_t i = 0; i < vm->_globals_len; i++)
         global_deinit(&vm->_globals[i]);
     free(vm->_globals);
-    free(vm->_final_local_names);
+    free(vm->_final_local_name_indexes);
 }
 
 // Ensures that there's enough space in the value stack so that it can hold `n` elements by
@@ -106,9 +107,8 @@ static void vm_stack_grow(vm *vm, size_t n)
     if (vm->_stack_cap < n) {
         size_t current_stack_depth = vm->_stack_top - vm->_stack;
         size_t stack_size = DYNAMIC_ARRAY_SIZE(vm->_stack, n);
-        size_t final_local_names_size = DYNAMIC_ARRAY_SIZE(vm->_final_local_names, n);
         vm->_stack = xrealloc(vm->_stack, stack_size);
-        vm->_final_local_names = xrealloc(vm->_final_local_names, final_local_names_size);
+        vm->_final_local_name_indexes = xrealloc(vm->_final_local_name_indexes, stack_size);
         vm->_stack_cap = n;
         vm->_stack_top = vm->_stack + current_stack_depth;
     }
@@ -182,10 +182,17 @@ static struct object_string *vm_concat_strings(vm *vm, struct object_string *a,
                                                struct object_string *b)
 {
     size_t len = a->len + b->len;
-    char *data = vm_xmalloc(vm, len + 1);
+    size_t data_size = len + 1;
+    vm_push_root_object(vm, (struct object *)a);
+    vm_push_root_object(vm, (struct object *)b);
+    char *data = vm_xmalloc(vm, data_size);
+    b = (struct object_string *)vm_pop_root_object(vm);
+    a = (struct object_string *)vm_pop_root_object(vm);
     memcpy(data, a->data, a->len);
     memcpy(data + a->len, b->data, b->len);
     data[len] = '\0';
+    GC_LOG("allocated %s data '%s' | addr=%p size=%zuB", object_type_string(OBJECT_STRING), data,
+           (void *)data, vm_allocation_size(data_size));
     return object_string_take(vm, data, len);
 }
 
@@ -193,10 +200,15 @@ static struct object_string *vm_concat_strings(vm *vm, struct object_string *a,
 static struct object_string *vm_repeat_string(vm *vm, struct object_string *s, int64_t n)
 {
     size_t len = s->len * n;
-    char *data = vm_xmalloc(vm, len + 1);
+    size_t data_size = len + 1;
+    vm_push_root_object(vm, (struct object *)s);
+    char *data = vm_xmalloc(vm, data_size);
+    s = (struct object_string *)vm_pop_root_object(vm);
     for (int i = 0; i < n; i++)
         memcpy(data + s->len * i, s->data, s->len);
     data[len] = '\0';
+    GC_LOG("allocated %s data '%s' | addr=%p size=%zuB", object_type_string(OBJECT_STRING), data,
+           (void *)data, vm_allocation_size(data_size));
     return object_string_take(vm, data, len);
 }
 
@@ -226,7 +238,7 @@ static const size_t initial_stack_capacity = initial_frames_capacity * 256;
 static const int max_call_depth = 100;
 
 // Executes `chunk` which was compiled from `source` and reports whether execution was successful.
-static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *source)
+static bool vm_execute(vm *vm, struct bytecode_chunk *chunk, const char *source)
 {
     DYNAMIC_ARRAY_GROW(vm->_frames, vm->_frames_cap, initial_frames_capacity);
     vm_stack_grow(vm, initial_stack_capacity);
@@ -236,7 +248,7 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
     frame->_chunk = chunk;
     frame->_ip = chunk->instructions;
     frame->_stack_offset = 0;
-    frame->_upvalues = NULL;
+    frame->_closure = NULL;
 
     while (true) {
 #ifdef DEBUG_TRACE_EXECUTION
@@ -339,7 +351,7 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
 
         case OP_GET_UPVALUE: {
             upvalue_index index = bytecode_read_upvalue_index(&frame->_ip);
-            struct object_upvalue *upvalue = frame->_upvalues[index];
+            struct object_upvalue *upvalue = frame->_closure->upvalues[index];
             value value = object_upvalue_read(vm, upvalue);
             vm_stack_push(vm, value);
             break;
@@ -347,11 +359,11 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
 
         case OP_SET_UPVALUE: {
             upvalue_index index = bytecode_read_upvalue_index(&frame->_ip);
-            struct object_upvalue *upvalue = frame->_upvalues[index];
-            const char *name = object_upvalue_final_local_name(vm, upvalue);
-            bool is_final = name != NULL;
+            struct object_upvalue *upvalue = frame->_closure->upvalues[index];
+            bool is_final = upvalue->final_local_name != NULL;
             if (is_final) {
-                vm_report_errorf(vm, source, "final variable '%s' can't be reassigned", name);
+                vm_report_errorf(vm, source, "final variable '%s' can't be reassigned",
+                                 upvalue->final_local_name);
                 goto out_error;
             }
             value value = vm_stack_peek(vm, 0);
@@ -361,14 +373,14 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
 
         case OP_DEFINE_LOCAL: {
             stack_index top_stack_index = vm->_stack_top - vm->_stack - 1;
-            vm->_final_local_names[top_stack_index] = NULL;
+            vm->_final_local_name_indexes[top_stack_index] = -1;
             break;
         }
 
         case OP_DEFINE_LOCAL_FINAL: {
             stack_index top_stack_index = vm->_stack_top - vm->_stack - 1;
             final_local_name_index name_index = bytecode_read_final_local_name_index(&frame->_ip);
-            vm->_final_local_names[top_stack_index] = frame->_chunk->final_local_names[name_index];
+            vm->_final_local_name_indexes[top_stack_index] = name_index;
             break;
         }
 
@@ -382,9 +394,10 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
         case OP_SET_LOCAL: {
             stack_index stack_index = bytecode_read_stack_index(&frame->_ip);
             size_t vm_stack_index = frame_vm_stack_index(frame, stack_index);
-            const char *name = vm->_final_local_names[vm_stack_index];
-            bool is_final = name != NULL;
+            final_local_name_index name_index = vm->_final_local_name_indexes[vm_stack_index];
+            bool is_final = name_index >= 0;
             if (is_final) {
+                const char *name = frame->_chunk->final_local_names[name_index];
                 vm_report_errorf(vm, source, "final variable '%s' can't be reassigned", name);
                 goto out_error;
             }
@@ -611,7 +624,7 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
             struct object_native_function *native_function = NULL;
             struct object_function *function = NULL;
             argument_count arity;
-            struct object_upvalue **upvalues = NULL;
+            struct object_closure *closure = NULL;
             switch (value_type(function_value)) {
             case VALUE_NATIVE_FUNCTION:
                 native_function = value_as_native_function(function_value);
@@ -622,10 +635,9 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
                 arity = function->arity;
                 break;
             case VALUE_CLOSURE: {
-                struct object_closure *closure = value_as_closure(function_value);
+                closure = value_as_closure(function_value);
                 function = closure->function;
                 arity = closure->function->arity;
-                upvalues = closure->upvalues;
                 break;
             }
             default:
@@ -669,12 +681,12 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
             frame->_chunk = &function->body;
             frame->_ip = function->body.instructions;
             frame->_stack_offset = vm->_stack_top - vm->_stack - arg_count;
-            frame->_upvalues = upvalues;
+            frame->_closure = closure;
 
             // Mark arguments as local variables
             stack_index top_stack_index = vm->_stack_top - vm->_stack - 1;
             for (argument_count i = 0; i < arg_count; i++)
-                vm->_final_local_names[top_stack_index - i] = NULL;
+                vm->_final_local_name_indexes[top_stack_index - i] = -1;
 
             break;
         }
@@ -683,9 +695,14 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
             constant_index function_index = bytecode_read_constant_index(&frame->_ip);
 
             upvalue_count upvalue_count = bytecode_read_upvalue_count(&frame->_ip);
-            struct object_upvalue **upvalues = vm_xmalloc(vm, upvalue_count * sizeof(*upvalues));
+            struct object_function *function =
+                value_as_function(frame->_chunk->constants[function_index]);
+            struct object_closure *closure = object_closure_new(vm, function, upvalue_count);
+            vm_stack_push(vm, closure_value(closure));
+
             for (size_t i = 0; i < (size_t)upvalue_count; i++) {
                 bool is_stack_index = bytecode_read_u8(&frame->_ip);
+                struct object_upvalue *upvalue;
                 if (is_stack_index) {
                     stack_index index = bytecode_read_stack_index(&frame->_ip);
                     size_t vm_stack_index = frame_vm_stack_index(frame, index);
@@ -696,24 +713,26 @@ static bool vm_execute(vm *vm, const struct bytecode_chunk *chunk, const char *s
                     while (*next_ptr != NULL && (*next_ptr)->vm_stack_index > vm_stack_index)
                         next_ptr = &(*next_ptr)->next;
                     if (*next_ptr == NULL || (*next_ptr)->vm_stack_index != vm_stack_index) {
+                        final_local_name_index name_index =
+                            vm->_final_local_name_indexes[vm_stack_index];
+                        const char *final_local_name = NULL;
+                        if (name_index >= 0)
+                            final_local_name = frame->_chunk->final_local_names[name_index];
                         struct object_upvalue *upvalue =
-                            object_upvalue_new_open(vm, vm_stack_index);
+                            object_upvalue_new_open(vm, vm_stack_index, final_local_name);
                         upvalue->next = *next_ptr;
                         *next_ptr = upvalue;
                     }
-                    upvalues[i] = *next_ptr;
+                    upvalue = *next_ptr;
 
                 } else {
                     upvalue_index index = bytecode_read_upvalue_index(&frame->_ip);
-                    upvalues[i] = frame->_upvalues[index];
+                    upvalue = frame->_closure->upvalues[index];
                 }
+                struct object_closure *closure = value_as_closure(vm_stack_peek(vm, 0));
+                closure->upvalues[closure->upvalues_len++] = upvalue;
             }
 
-            struct object_function *function =
-                value_as_function(frame->_chunk->constants[function_index]);
-            struct object_closure *closure =
-                object_closure_new(vm, function, upvalues, upvalue_count);
-            vm_stack_push(vm, closure_value(closure));
             break;
         }
 
@@ -746,29 +765,15 @@ out_error:
 
 bool vm_interpret(vm *vm, const char *source)
 {
-    vm->_interpret_calls++;
     bool success = true;
 
     struct bytecode_chunk chunk;
     bytecode_chunk_init(&chunk, false); // Lifetime is this function so no need for VM to manage
 
-    // We disable GC during compilation to avoid collecting objects which will but haven't started
-    // being used by the VM because the bytecode they're being compiled into hasn't started being
-    // executed yet.
-    //
-    // There may be some objects hanging around from a previous `vm_interpret()` call. We collect
-    // now to hopefully avoid any allocations during compilation pushing us over the next GC bytes
-    // threshold. It's still possible that there are enough allocations to push us over but we
-    // wouldn't want to collect any of them anyway.
-    if (vm->_interpret_calls > 1) {
-        vm_collect_garbage(vm);
-    }
-    vm->_is_gc_enabled = false;
     if (!compile(vm, source, &chunk)) {
         success = false;
         goto out_chunk_deinit;
     }
-    vm->_is_gc_enabled = true;
 
     success = vm_execute(vm, &chunk, source);
 

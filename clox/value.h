@@ -32,7 +32,7 @@ const char *value_type_string(enum value_type type);
 //
 // Some Lox values are represented by objects (see object.h). Use `object_value()`,
 // `value_is_object()`, and `value_as_object()` to work with this representation.
-typedef struct {
+typedef struct value {
     // Internal fields below, do not use.
     enum _value_type {
         _VALUE_NONE = VALUE_NONE,
@@ -70,12 +70,6 @@ enum value_type value_type(value value);
 
 // Reports whether `a` and `b` are equal.
 bool values_are_equal(value a, value b);
-
-// Represents the hash value of a `value`.
-typedef uint32_t hash_value;
-
-// Returns the hash of `value`.
-hash_value value_hash(value value);
 
 // Reports whether `value` is truthy.
 bool value_is_truthy(value value);

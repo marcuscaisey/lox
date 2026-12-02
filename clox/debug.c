@@ -13,7 +13,7 @@
 void disassemble(const struct bytecode_chunk *chunk, const char *name)
 {
     printf("== %s ==\n", name);
-    for (uint8_t *ip = chunk->instructions; ip < chunk->instructions + chunk->len;)
+    for (uint8_t *ip = chunk->instructions; ip < chunk->instructions + chunk->instructions_len;)
         ip = disassemble_instruction(chunk, ip);
 }
 

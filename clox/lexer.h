@@ -94,7 +94,7 @@ typedef struct {
     const char *_source_start; // Points to start of source
     const char *_char; // Points to character in source currently being considered
     int _line; // Line number of the current character
-    char **_strs; // Strings allocated as part of produced tokens
+    char **_strs; // Array of strings allocated as part of produced tokens
     size_t _strs_len; // Number of elements in `_strs`
     size_t _strs_cap; // Number of elements that space has been allocated for in `_strs`
 } lexer;

@@ -3,14 +3,15 @@
 #include <stddef.h>
 #include <string.h>
 #ifdef DEBUG_TRACE_GC
-#include <stdio.h>
 #include <stdlib.h>
 #endif
 
 #include "bytecode.h"
-#include "map.h"
+#include "dynamic_array.h"
+#include "hash.h"
 #include "strings.h"
 #include "value.h"
+#include "value_map.h"
 #include "vm.h"
 #include "vm_internal.h"
 
@@ -34,8 +35,7 @@ void object_free(vm *vm, struct object *object)
 {
 #ifdef DEBUG_TRACE_GC
     char *string = object_string(vm, object);
-    fprintf(stderr, "GC: freeing %s '%s' (%p)\n", object_type_string(object->type), string,
-            (void *)object);
+    GC_LOG("freeing %s '%s' (%p)", object_type_string(object->type), string, (void *)object);
     free(string);
 #endif
     switch (object->type) {
@@ -54,14 +54,15 @@ void object_free(vm *vm, struct object *object)
     }
     case OBJECT_CLOSURE: {
         struct object_closure *closure = (struct object_closure *)object;
-        vm_free(vm, closure->upvalues, closure->upvalue_count * sizeof(*closure->upvalues));
+        vm_free(vm, closure->upvalues,
+                DYNAMIC_ARRAY_SIZE(closure->upvalues, closure->upvalues_cap));
         vm_free(vm, closure, sizeof(struct object_closure));
         break;
     }
     case OBJECT_UPVALUE: {
         struct object_upvalue *upvalue = (struct object_upvalue *)object;
-        if (upvalue->_final_local_name)
-            vm_free(vm, upvalue->_final_local_name, strlen(upvalue->_final_local_name) + 1);
+        if (upvalue->final_local_name != NULL)
+            vm_free(vm, upvalue->final_local_name, strlen(upvalue->final_local_name) + 1);
         vm_free(vm, upvalue, sizeof(struct object_upvalue));
         break;
     }
@@ -80,22 +81,6 @@ enum value_type object_value_type(const struct object *object)
     return (enum value_type)object->type;
 }
 
-static hash_value hash_string(const char *data, size_t len)
-{
-    // algorithm fnv-1a is
-    //     hash := FNV_offset_basis
-    //     for each byte_of_data to be hashed do
-    //         hash := hash XOR byte_of_data
-    //         hash := hash × FNV_prime
-    //     return hash
-    hash_value hash = 2166136261u;
-    for (const char *p = data; p < data + len; p++) {
-        hash ^= (unsigned char)*p;
-        hash *= 16777619;
-    }
-    return hash;
-}
-
 // Allocates space for the struct with `name` corresponding to the `enum _object_type` `type` and
 // initialises its object field.
 #define OBJECT_NEW(vm, name, type) (struct name *)object_new(vm, sizeof(struct name), (type))
@@ -105,58 +90,68 @@ static hash_value hash_string(const char *data, size_t len)
 static struct object *object_new(vm *vm, size_t size, enum object_type type)
 {
     struct object *object = vm_xmalloc(vm, size);
-    object->next = vm->_objects;
-    object->is_reachable = false;
-    vm->_objects = object;
+    object->copy = NULL;
     object->type = type;
     return object;
 }
 
 #ifdef DEBUG_TRACE_GC
-#define LOG_OBJECT_ALLOCATION(obj)                                                                 \
+#define LOG_OBJECT_ALLOCATION(obj)                                                          \
     do {                                                                                    \
-        char *obj_string = object_string(vm, (struct object *)obj);                      \
-        fprintf(stderr, "GC: allocated %s '%s' (%p)\n",                                     \
-                object_type_string(((struct object *)obj)->type), obj_string, (void *)obj); \
+        char *obj_string = object_string(vm, (struct object *)obj);                         \
+        GC_LOG("allocated %s '%s' | addr=%p size=%zuB",                                     \
+               object_type_string(((struct object *)obj)->type), obj_string, (void *)(obj), \
+               vm_allocation_size(sizeof(*obj)));                                           \
         free(obj_string);                                                                   \
     } while (false)
 #else
 #define LOG_OBJECT_ALLOCATION(obj)
 #endif
 
+#define LOG_OBJECT_STRING_FIELD_ALLOCATION(obj_type, field, value, size)                           \
+    GC_LOG("allocated %s %s '%s' | addr=%p size=%zuB", object_type_string(obj_type), field, value, \
+           (void *)(value), vm_allocation_size(size))
+
 // Allocates a new string, initialises it, and interns it in the VM.
-static struct object_string *object_string_new(vm *vm, char *data, size_t len, hash_value hash)
+// If `data` is `NULL`, then the string is popped from the VM's root string stack.
+static struct object_string *object_string_new(vm *vm, char *data, size_t len, hash hash)
 {
     struct object_string *string = OBJECT_NEW(vm, object_string, OBJECT_STRING);
-    string->data = data;
+    string->data = data != NULL ? data : vm_pop_root_string(vm);
     string->len = len;
-    string->_hash = hash;
-    map_set(vm, &vm->_strings, string_value(string), nil_value);
+    string->hash = hash;
+    value_map_set(vm, &vm->_strings, string_value(string), nil_value);
     LOG_OBJECT_ALLOCATION(string);
     return string;
 }
 
 struct object_string *object_string_take(vm *vm, char *data, size_t len)
 {
-    hash_value hash = hash_string(data, len);
-    struct object_string *interned_string = map_get_string_key(&vm->_strings, data, len, hash);
+    hash hash = hash_string(data, len);
+    struct object_string *interned_string =
+        value_map_get_string_key(&vm->_strings, data, len, hash);
     if (interned_string != NULL) {
         vm_free(vm, data, len);
         return interned_string;
     }
-    return object_string_new(vm, data, len, hash);
+    vm_push_root_string(vm, data, len);
+    return object_string_new(vm, NULL, len, hash);
 }
 
 struct object_string *object_string_copy(vm *vm, const char *data, size_t len)
 {
-    hash_value hash = hash_string(data, len);
-    struct object_string *interned_string = map_get_string_key(&vm->_strings, data, len, hash);
+    hash hash = hash_string(data, len);
+    struct object_string *interned_string =
+        value_map_get_string_key(&vm->_strings, data, len, hash);
     if (interned_string != NULL)
         return interned_string;
-    char *data_copy = vm_xmalloc(vm, len + 1);
+    size_t data_size = len + 1;
+    char *data_copy = vm_xmalloc(vm, data_size);
     memcpy(data_copy, data, len);
     data_copy[len] = '\0';
-    return object_string_new(vm, data_copy, len, hash);
+    LOG_OBJECT_STRING_FIELD_ALLOCATION(OBJECT_STRING, "data", data_copy, data_size);
+    vm_push_root_string(vm, data_copy, len);
+    return object_string_new(vm, NULL, len, hash);
 }
 
 value string_value(struct object_string *string)
@@ -172,10 +167,16 @@ struct object_string *value_as_string(value value)
 struct object_function *object_function_new(vm *vm, const char *name, size_t name_len,
                                             argument_count arity, struct bytecode_chunk body)
 {
-    // Copy name before creating the object to avoid triggering a collection of the object
-    char *name_copy = vm_xstrndup(vm, name, name_len);
+    vm_push_root_chunk(vm, &body);
+    size_t name_size = name_len + 1;
+    char *name_copy = vm_xmalloc(vm, name_size);
+    memcpy(name_copy, name, name_len);
+    name_copy[name_len] = '\0';
+    LOG_OBJECT_STRING_FIELD_ALLOCATION(OBJECT_FUNCTION, "name", name_copy, name_size);
+    vm_push_root_string(vm, name_copy, name_len);
     struct object_function *function = OBJECT_NEW(vm, object_function, OBJECT_FUNCTION);
-    function->name = name_copy;
+    vm_pop_root_chunk(vm);
+    function->name = vm_pop_root_string(vm);
     function->arity = arity;
     function->body = body;
     LOG_OBJECT_ALLOCATION(function);
@@ -193,14 +194,24 @@ struct object_function *value_as_function(value value)
 }
 
 struct object_closure *object_closure_new(vm *vm, struct object_function *function,
-                                          struct object_upvalue **upvalues,
-                                          upvalue_count upvalue_count)
+                                          upvalue_count upvalues_cap)
 {
+    vm_push_root_object(vm, (struct object *)function);
     struct object_closure *closure = OBJECT_NEW(vm, object_closure, OBJECT_CLOSURE);
-    closure->function = function;
-    closure->upvalues = upvalues;
-    closure->upvalue_count = upvalue_count;
+    closure->function = (struct object_function *)vm_pop_root_object(vm);
+    closure->upvalues = NULL;
+    closure->upvalues_len = 0;
+    closure->upvalues_cap = 0;
     LOG_OBJECT_ALLOCATION(closure);
+    vm_push_root_object(vm, (struct object *)closure);
+    struct object_upvalue **upvalues;
+    size_t upvalues_size = DYNAMIC_ARRAY_SIZE(upvalues, upvalues_cap);
+    upvalues = vm_xmalloc(vm, upvalues_size);
+    GC_LOG("allocated %s upvalues array | addr=%p size=%zuB", object_type_string(OBJECT_CLOSURE),
+           (void *)upvalues, vm_allocation_size(upvalues_size));
+    closure = (struct object_closure *)vm_pop_root_object(vm);
+    closure->upvalues = upvalues;
+    closure->upvalues_cap = upvalues_cap;
     return closure;
 }
 
@@ -214,24 +225,32 @@ struct object_closure *value_as_closure(value value)
     return (struct object_closure *)value_as_object(value);
 }
 
-struct object_upvalue *object_upvalue_new_open(vm *vm, size_t vm_stack_index)
+struct object_upvalue *object_upvalue_new_open(vm *vm, size_t vm_stack_index,
+                                               const char *final_local_name)
 {
     struct object_upvalue *upvalue = OBJECT_NEW(vm, object_upvalue, OBJECT_UPVALUE);
     upvalue->next = NULL;
     upvalue->vm_stack_index = vm_stack_index;
     upvalue->is_open = true;
     upvalue->value = none_value;
-    upvalue->_final_local_name = NULL;
+    upvalue->final_local_name = NULL;
     LOG_OBJECT_ALLOCATION(upvalue);
+    if (final_local_name != NULL) {
+        vm_push_root_object(vm, (struct object *)upvalue);
+        char *final_local_name_copy = vm_xstrdup(vm, final_local_name);
+        GC_LOG("allocated %s final local name | addr=%p size=%zuB",
+               object_type_string(OBJECT_UPVALUE), (void *)final_local_name_copy,
+               vm_allocation_size(strlen(final_local_name) + 1));
+        upvalue = (struct object_upvalue *)vm_pop_root_object(vm);
+        upvalue->final_local_name = final_local_name_copy;
+    }
     return upvalue;
 }
 
-void object_upvalue_close(vm *vm, struct object_upvalue *upvalue)
+void object_upvalue_close(const vm *vm, struct object_upvalue *upvalue)
 {
     upvalue->is_open = false;
     upvalue->value = vm->_stack[upvalue->vm_stack_index];
-    const char *final_local_name = vm->_final_local_names[upvalue->vm_stack_index];
-    upvalue->_final_local_name = final_local_name != NULL ? vm_xstrdup(vm, final_local_name) : NULL;
 }
 
 value object_upvalue_read(const vm *vm, struct object_upvalue *upvalue)
@@ -250,21 +269,19 @@ void object_upvalue_write(vm *vm, struct object_upvalue *upvalue, value value)
         upvalue->value = value;
 }
 
-const char *object_upvalue_final_local_name(vm *vm, struct object_upvalue *upvalue)
-{
-    return upvalue->is_open ? vm->_final_local_names[upvalue->vm_stack_index] :
-                              upvalue->_final_local_name;
-}
-
 struct object_native_function *object_native_function_new(vm *vm, const char *name, size_t name_len,
                                                           argument_count arity,
                                                           native_function_body body)
 {
-    // Copy name before creating the object to avoid triggering a collection of the object
-    char *name_copy = vm_xstrndup(vm, name, name_len);
+    size_t name_size = name_len + 1;
+    char *name_copy = vm_xmalloc(vm, name_size);
+    memcpy(name_copy, name, name_len);
+    name_copy[name_len] = '\0';
+    LOG_OBJECT_STRING_FIELD_ALLOCATION(OBJECT_NATIVE_FUNCTION, "name", name_copy, name_size);
+    vm_push_root_string(vm, name_copy, name_len);
     struct object_native_function *function =
         OBJECT_NEW(vm, object_native_function, OBJECT_NATIVE_FUNCTION);
-    function->name = name_copy;
+    function->name = vm_pop_root_string(vm);
     function->arity = arity;
     function->body = body;
     LOG_OBJECT_ALLOCATION(function);
@@ -300,7 +317,7 @@ char *object_string(const struct vm *vm, struct object *object)
     }
     case OBJECT_UPVALUE: {
         struct object_upvalue *upvalue = (struct object_upvalue *)object;
-        value value = upvalue->is_open ? vm->_stack[upvalue->vm_stack_index] : upvalue->value;
+        value value = object_upvalue_read(vm, upvalue);
         return value_string(value);
     }
     case OBJECT_NATIVE_FUNCTION: {

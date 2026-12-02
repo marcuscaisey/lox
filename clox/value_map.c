@@ -1,49 +1,51 @@
-#include "map.h"
+#include "value_map.h"
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "dynamic_array.h"
 #include "errors.h"
+#include "hash.h"
 #include "memory.h"
 #include "object.h"
 #include "value.h"
 #include "vm_internal.h"
 
 // Marks the slot containing `entry` as empty.
-static void mark_empty_slot(struct _entry *entry)
+static void mark_empty_slot(struct value_map_entry *entry)
 {
     entry->key = none_value;
     entry->value = none_value;
 }
 
-bool _map_slot_is_populated(struct _entry entry)
+bool _value_map_slot_is_populated(struct value_map_entry entry)
 {
     return !values_are_equal(entry.key, none_value);
 }
 
 // Reports whether the slot containing `entry` is empty.
-static bool slot_is_empty(struct _entry entry)
+static bool slot_is_empty(struct value_map_entry entry)
 {
     return values_are_equal(entry.key, none_value) && values_are_equal(entry.value, none_value);
 }
 
 // Marks `entry` as a tombstone.
-static void mark_tombstone(struct _entry *entry)
+static void mark_tombstone(struct value_map_entry *entry)
 {
     entry->key = none_value;
     entry->value = nil_value;
 }
 
 // Reports whether `entry` is a tombstone.
-static bool is_tombstone(struct _entry entry)
+static bool is_tombstone(struct value_map_entry entry)
 {
     return values_are_equal(entry.key, none_value) && values_are_equal(entry.value, nil_value);
 }
 
-void map_init(map *map, bool is_vm_managed)
+void value_map_init(value_map *map, bool is_vm_managed)
 {
     map->_entries = NULL;
     map->_count = 0;
@@ -51,23 +53,23 @@ void map_init(map *map, bool is_vm_managed)
     map->_is_vm_managed = is_vm_managed;
 }
 
-void map_deinit(vm *vm, map *map)
+void value_map_deinit(vm *vm, value_map *map)
 {
     if (map->_is_vm_managed)
         vm_free(vm, map->_entries, DYNAMIC_ARRAY_SIZE(map->_entries, map->_cap));
     else
         free(map->_entries);
-    map_init(map, map->_is_vm_managed);
+    value_map_init(map, map->_is_vm_managed);
 }
 
 // Returns the entry corresponding with `key`. `entries` must be non-empty.
-static struct _entry *find_entry(struct _entry *entries, size_t cap, value key)
+static struct value_map_entry *find_entry(struct value_map_entry *entries, size_t cap, value key)
 {
-    size_t index = value_hash(key) % cap;
-    struct _entry *tombstone = NULL;
+    size_t index = hash_value(key) % cap;
+    struct value_map_entry *tombstone = NULL;
     for (size_t i = 0; i < cap; i++) {
-        struct _entry *entry = &entries[index];
-        if (!_map_slot_is_populated(*entry)) {
+        struct value_map_entry *entry = &entries[index];
+        if (!_value_map_slot_is_populated(*entry)) {
             if (slot_is_empty(*entry))
                 return tombstone != NULL ? tombstone : entry;
             if (is_tombstone(*entry) && tombstone == NULL)
@@ -84,20 +86,21 @@ static struct _entry *find_entry(struct _entry *entries, size_t cap, value key)
     exitf("clox: map: no empty slot found\n");
 }
 
-struct object_string *map_get_string_key(map *map, const char *data, size_t len, hash_value hash)
+struct object_string *value_map_get_string_key(value_map *map, const char *data, size_t len,
+                                               hash hash)
 {
     // This is basically the same as find_entry. The two should stay in sync.
     if (map->_cap == 0)
         return NULL;
     size_t index = hash % map->_cap;
     for (size_t i = 0; i < map->_cap; i++) {
-        struct _entry *entry = &map->_entries[index];
-        if (!_map_slot_is_populated(*entry)) {
+        struct value_map_entry *entry = &map->_entries[index];
+        if (!_value_map_slot_is_populated(*entry)) {
             if (slot_is_empty(*entry))
                 return NULL;
         } else if (value_type(entry->key) == VALUE_STRING) {
             struct object_string *string = value_as_string(entry->key);
-            if (value_hash(entry->key) == hash && string->len == len &&
+            if (hash_value(entry->key) == hash && string->len == len &&
                 memcmp(string->data, data, len) == 0) {
                 return string;
             }
@@ -113,22 +116,26 @@ struct object_string *map_get_string_key(map *map, const char *data, size_t len,
 
 // Allocates a new array with capacity `new_cap` and transfers all of the entries from the old one
 // to it.
-void map_grow(vm *vm, map *map, size_t new_cap)
+void value_map_grow(vm *vm, value_map *map, size_t new_cap)
 {
-    struct _entry *new_entries;
+    struct value_map_entry *new_entries;
     size_t size = DYNAMIC_ARRAY_SIZE(new_entries, new_cap);
-    if (map->_is_vm_managed)
+    if (map->_is_vm_managed) {
         new_entries = vm_xmalloc(vm, size);
-    else
+        GC_LOG("allocated map entries array | addr=%p size=%zuB", (void *)new_entries,
+               vm_allocation_size(size));
+    } else {
         new_entries = xmalloc(size);
-    for (struct _entry *entry = new_entries; entry < new_entries + new_cap; entry++)
+    }
+    for (struct value_map_entry *entry = new_entries; entry < new_entries + new_cap; entry++)
         mark_empty_slot(entry);
 
     map->_count = 0; // Reset since current value includes tombstones which won't be copied over
-    for (struct _entry *entry = map->_entries; entry < map->_entries + map->_cap; entry++) {
-        if (!_map_slot_is_populated(*entry))
+    for (struct value_map_entry *entry = map->_entries; entry < map->_entries + map->_cap;
+         entry++) {
+        if (!_value_map_slot_is_populated(*entry))
             continue;
-        struct _entry *new_entry = find_entry(new_entries, new_cap, entry->key);
+        struct value_map_entry *new_entry = find_entry(new_entries, new_cap, entry->key);
         new_entry->key = entry->key;
         new_entry->value = entry->value;
         map->_count++;
@@ -159,14 +166,14 @@ void map_grow(vm *vm, map *map, size_t new_cap)
 #define MAP_GROWTH_FACTOR_DENOM 1
 #define MAP_GROWTH_FACTOR ((double)MAP_GROWTH_FACTOR_NUM / MAP_GROWTH_FACTOR_DENOM)
 
-bool map_set(vm *vm, map *map, value key, value value)
+bool value_map_set(vm *vm, value_map *map, value key, value value)
 {
     if ((map->_count + 1) > map->_cap * MAP_MAX_LOAD_FACTOR) {
         size_t new_cap = map->_cap > 0 ? map->_cap * MAP_GROWTH_FACTOR : MAP_INITIAL_CAPACITY;
-        map_grow(vm, map, new_cap);
+        value_map_grow(vm, map, new_cap);
     }
-    struct _entry *entry = find_entry(map->_entries, map->_cap, key);
-    bool is_new_key = !_map_slot_is_populated(*entry);
+    struct value_map_entry *entry = find_entry(map->_entries, map->_cap, key);
+    bool is_new_key = !_value_map_slot_is_populated(*entry);
     if (is_new_key && slot_is_empty(*entry))
         map->_count++;
     entry->key = key;
@@ -174,24 +181,23 @@ bool map_set(vm *vm, map *map, value key, value value)
     return is_new_key;
 }
 
-bool map_delete(map *map, value key)
+bool value_map_delete(value_map *map, value key)
 {
     if (map->_cap == 0)
         return false;
-    struct _entry *entry = find_entry(map->_entries, map->_cap, key);
-    bool found = _map_slot_is_populated(*entry);
-    if (found) {
+    struct value_map_entry *entry = find_entry(map->_entries, map->_cap, key);
+    bool found = _value_map_slot_is_populated(*entry);
+    if (found)
         mark_tombstone(entry);
-    }
     return found;
 }
 
-bool map_get(map *map, value key, value *out)
+bool value_map_get(value_map *map, value key, value *out)
 {
     if (map->_cap == 0)
         return false;
-    struct _entry *entry = find_entry(map->_entries, map->_cap, key);
-    bool found = _map_slot_is_populated(*entry);
+    struct value_map_entry *entry = find_entry(map->_entries, map->_cap, key);
+    bool found = _value_map_slot_is_populated(*entry);
     if (found && out != NULL)
         *out = entry->value;
     return found;

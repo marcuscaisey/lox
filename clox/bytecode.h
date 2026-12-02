@@ -3,7 +3,7 @@
 // The VM executes bytecode chunks (sequences of instructions). Each chunk has a pool of constants
 // and a pool of final local variable names that instructions can reference by index.
 //
-// Execution Chunks
+// Executing Chunks
 // ----------------
 // For each execution of a chunk, the VM maintains a "frame" containing the state of that execution
 // and a stack of Lox values (the "value stack") that instructions can manipulate and reference by
@@ -264,30 +264,27 @@ struct bytecode_chunk {
     //     `{I1_OPCODE, I1_OPERAND_1, I2_OPCODE, I2_OPERAND_1, I2_OPERAND_2, ...}`
     // Must only be appended to via `bytecode_chunk_write()`.
     uint8_t *instructions;
-    int *offset_lines; // Line numbers associated with each bytecode offset
-    size_t len; // Number of elements in `instructions` and `offset_lines`
-    // Internal field, do not use.
-    // Number of instructions and offset lines that space has been allocated for.
-    size_t _cap;
+    size_t instructions_len; // Number of instructions
+    size_t instructions_cap; // Number of instructions space has been allocated for
+    line_number *offset_lines; // Line numbers associated with each bytecode offset
+    size_t offset_lines_len; // Number of line numbers
+    size_t offset_lines_cap; // Number of line numbers space has been allocated for
     // Array of constants referenced by the chunk.
     // Must only be appended to via `bytecode_chunk_add_constant()`.
     value *constants;
     size_t constants_len; // Number of constants
-    // Internal field, do not use.
     // Number of constants that space has been allocated for.
-    size_t _constants_cap;
+    size_t constants_cap;
     // Array of final local variable names referenced by the chunk.
     // Must only be appended to via `bytecode_chunk_add_final_local_name()`.
     char **final_local_names;
     size_t final_local_names_len; // Number of final local variable names
-    // Internal field, do not use.
     // Number of final local variable names that space has been allocated for.
-    size_t _final_local_names_cap;
+    size_t final_local_names_cap;
     // Maximum number of values that will be on the value stack during execution
     size_t max_stack_depth;
-    // Internal field, do not use.
     // Whether the VM manages dynamic memory allocation for this chunk.
-    bool _is_vm_managed;
+    bool is_vm_managed;
 };
 
 // Initialises `chunk` for use.
@@ -376,8 +373,8 @@ static inline void bytecode_chunk_write_final_local_name_index(vm *vm, struct by
 }
 
 // Writes `count` associated with `line` to the chunk's instructions.
-static inline void bytecode_write_pop_count(vm *vm, struct bytecode_chunk *chunk, pop_count count,
-                                            line_number line)
+static inline void bytecode_chunk_write_pop_count(vm *vm, struct bytecode_chunk *chunk,
+                                                  pop_count count, line_number line)
 {
     _bytecode_chunk_write_compact_u24(vm, chunk, count, line);
 }

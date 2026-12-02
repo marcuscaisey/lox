@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "bytecode.h"
+#include "hash.h"
 #include "value.h"
 #include "vm_fwd.h"
 
@@ -26,8 +27,9 @@ const char *object_type_string(enum object_type type);
 // object *` and back.
 // Values which are represented by objects can be converted to this type using `value_as_object()`.
 struct object {
-    struct object *next; // Next object managed by the VM, or `NULL` if this is the last one
-    bool is_reachable; // Whether this object is reachable from a VM root
+    // Pointer to the object's copy in the to-space, or `NULL` if the object hasn't been copied (see
+    // vm_memory.h)
+    struct object *copy;
     enum object_type type; // Type of the object
 };
 
@@ -46,7 +48,7 @@ struct object_string {
     struct object object;
     char *data; // Null-terminated string contents
     size_t len; // Length of the string
-    hash_value _hash; // Internal field, do not use. Hash of the string data.
+    hash hash; // Hash of the string data.
 };
 
 // Allocates and initialises a new string by making a copy of the first `len` bytes of `data`.
@@ -83,14 +85,13 @@ struct object_closure {
     struct object object;
     struct object_function *function;
     struct object_upvalue **upvalues; // Array of upvalues
-    upvalue_count upvalue_count; // Number of upvalues
+    upvalue_count upvalues_len; // Number of upvalues
+    upvalue_count upvalues_cap; // Number of upvalues space has been allocated for
 };
 
-// Allocates and initialises a new closure, taking ownership of the array of `upvalue_count`
-// upvalues pointed to by `upvalues`.
+// Allocates and initialises a new closure, allocating enough space for `upvalues_cap` upvalues.
 struct object_closure *object_closure_new(vm *vm, struct object_function *function,
-                                          struct object_upvalue **upvalues,
-                                          upvalue_count upvalue_count);
+                                          upvalue_count upvalues_cap);
 
 value closure_value(struct object_closure *closure);
 struct object_closure *value_as_closure(value value);
@@ -102,28 +103,23 @@ struct object_upvalue {
     size_t vm_stack_index; // Index in the VM's value stack of the upvalue's value
     bool is_open;
     value value; // Upvalue's value if it's closed, otherwise `none_value`
-    // Internal field, do not use.
-    // Name of the variable if this upvalue represents a final variable and the upvalue is closed,
-    // otherwise `NULL`.
-    char *_final_local_name;
+    // Name of the variable if this upvalue represents a final variable, otherwise `NULL`
+    char *final_local_name;
 };
 
 // Allocates and initialises a new open upvalue which aliases the value at `vm_stack_index` in the
-// VM's value stack.
-struct object_upvalue *object_upvalue_new_open(vm *vm, size_t vm_stack_index);
+// VM's value stack, making a copy of `final_local_name` if non `NULL`.
+struct object_upvalue *object_upvalue_new_open(vm *vm, size_t vm_stack_index,
+                                               const char *final_local_name);
 
 // Closes `upvalue`.
-void object_upvalue_close(vm *vm, struct object_upvalue *upvalue);
+void object_upvalue_close(const vm *vm, struct object_upvalue *upvalue);
 
 // Returns the value of `upvalue`.
 value object_upvalue_read(const vm *vm, struct object_upvalue *upvalue);
 
 // Sets the value of `upvalue` to `value`.
 void object_upvalue_write(vm *vm, struct object_upvalue *upvalue, value value);
-
-// Returns the name of the variable if this upvalue represents a final variable closed, otherwise
-// `NULL`.
-const char *object_upvalue_final_local_name(vm *vm, struct object_upvalue *upvalue);
 
 // Type of function that implements the body of a native Lox function.
 // `args` is an array containing the function arguments. The caller is responsible for ensuring that

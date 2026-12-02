@@ -8,7 +8,9 @@
             "args": [
                 "DEBUG=1",
                 "PRINT_BYTECODE=1",
-                "TRACE_EXECUTION=1"
+                "TRACE_EXECUTION=1",
+                // "STRESS_GC=1",
+                // "TRACE_GC=1",
             ],
             "group": {
                 "kind": "build"
