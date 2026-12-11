@@ -294,7 +294,7 @@ struct bytecode_chunk {
 void bytecode_chunk_init(struct bytecode_chunk *chunk, bool is_vm_managed);
 
 // Frees the memory associated with `chunk`.
-void bytecode_chunk_deinit(vm *vm, struct bytecode_chunk *chunk);
+void bytecode_chunk_deinit(struct bytecode_chunk *chunk);
 
 // Writes `byte` associated with `line` to the chunk's instructions.
 void bytecode_chunk_write(vm *vm, struct bytecode_chunk *chunk, uint8_t byte, line_number line);

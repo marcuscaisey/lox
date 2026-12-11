@@ -1,6 +1,7 @@
 #include "object.h"
 
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #ifdef DEBUG_TRACE_GC
 #include <stdlib.h>
@@ -33,6 +34,7 @@ const char *object_type_string(enum object_type type)
 
 void object_free(vm *vm, struct object *object)
 {
+    (void)vm;
 #ifdef DEBUG_TRACE_GC
     char *string = object_string(vm, object);
     GC_LOG("freeing %s '%s' (%p)", object_type_string(object->type), string, (void *)object);
@@ -41,35 +43,34 @@ void object_free(vm *vm, struct object *object)
     switch (object->type) {
     case OBJECT_STRING: {
         struct object_string *string = (struct object_string *)object;
-        vm_free(vm, string->data, string->len + 1);
-        vm_free(vm, string, sizeof(struct object_string));
+        free(string->data);
+        free(string);
         break;
     }
     case OBJECT_FUNCTION: {
         struct object_function *function = (struct object_function *)object;
-        vm_free(vm, function->name, strlen(function->name) + 1);
-        bytecode_chunk_deinit(vm, &function->body);
-        vm_free(vm, function, sizeof(struct object_function));
+        free(function->name);
+        bytecode_chunk_deinit(&function->body);
+        free(function);
         break;
     }
     case OBJECT_CLOSURE: {
         struct object_closure *closure = (struct object_closure *)object;
-        vm_free(vm, closure->upvalues,
-                DYNAMIC_ARRAY_SIZE(closure->upvalues, closure->upvalues_cap));
-        vm_free(vm, closure, sizeof(struct object_closure));
+        free(closure->upvalues);
+        free(closure);
         break;
     }
     case OBJECT_UPVALUE: {
         struct object_upvalue *upvalue = (struct object_upvalue *)object;
         if (upvalue->final_local_name != NULL)
-            vm_free(vm, upvalue->final_local_name, strlen(upvalue->final_local_name) + 1);
-        vm_free(vm, upvalue, sizeof(struct object_upvalue));
+            free(upvalue->final_local_name);
+        free(upvalue);
         break;
     }
     case OBJECT_NATIVE_FUNCTION: {
         struct object_native_function *function = (struct object_native_function *)object;
-        vm_free(vm, function->name, strlen(function->name) + 1);
-        vm_free(vm, function, sizeof(struct object_native_function));
+        free(function->name);
+        free(function);
         break;
     }
     }
@@ -130,10 +131,8 @@ struct object_string *object_string_take(vm *vm, char *data, size_t len)
     hash hash = hash_string(data, len);
     struct object_string *interned_string =
         value_map_get_string_key(&vm->_strings, data, len, hash);
-    if (interned_string != NULL) {
-        vm_free(vm, data, len);
+    if (interned_string != NULL)
         return interned_string;
-    }
     vm_push_root_string(vm, data, len);
     return object_string_new(vm, NULL, len, hash);
 }

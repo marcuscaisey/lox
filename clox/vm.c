@@ -92,7 +92,7 @@ void vm_deinit(vm *vm)
     free(vm->_root_chunks);
     free(vm->_frames);
     free(vm->_stack);
-    value_map_deinit(vm, &vm->_strings);
+    value_map_deinit(&vm->_strings);
     for (size_t i = 0; i < vm->_globals_len; i++)
         global_deinit(&vm->_globals[i]);
     free(vm->_globals);
@@ -778,6 +778,6 @@ bool vm_interpret(vm *vm, const char *source)
     success = vm_execute(vm, &chunk, source);
 
 out_chunk_deinit:
-    bytecode_chunk_deinit(NULL, &chunk);
+    bytecode_chunk_deinit(&chunk);
     return success;
 }

@@ -33,7 +33,7 @@ typedef struct {
 void value_map_init(value_map *map, bool is_vm_managed);
 
 // Frees the memory associated with `map`.
-void value_map_deinit(vm *vm, value_map *map);
+void value_map_deinit(value_map *map);
 
 // Associates `value` with `key` and reports whether this was a new key.
 bool value_map_set(vm *vm, value_map *map, value key, value value);

@@ -12,9 +12,6 @@
 // before a call are therefore not valid after the call.
 void *vm_xmalloc(vm *vm, size_t size);
 
-// Frees the allocation of `size` bytes of VM managed memory pointed to by `p`.
-void vm_free(vm *vm, void *p, size_t size);
-
 // Returns the actual number of bytes which will be allocated for a request of `size` bytes.
 size_t vm_allocation_size(size_t size);
 

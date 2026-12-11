@@ -53,11 +53,9 @@ void value_map_init(value_map *map, bool is_vm_managed)
     map->_is_vm_managed = is_vm_managed;
 }
 
-void value_map_deinit(vm *vm, value_map *map)
+void value_map_deinit(value_map *map)
 {
-    if (map->_is_vm_managed)
-        vm_free(vm, map->_entries, DYNAMIC_ARRAY_SIZE(map->_entries, map->_cap));
-    else
+    if (!map->_is_vm_managed)
         free(map->_entries);
     value_map_init(map, map->_is_vm_managed);
 }
@@ -141,9 +139,7 @@ void value_map_grow(vm *vm, value_map *map, size_t new_cap)
         map->_count++;
     }
 
-    if (map->_is_vm_managed)
-        vm_free(vm, map->_entries, DYNAMIC_ARRAY_SIZE(map->_entries, map->_cap));
-    else
+    if (!map->_is_vm_managed)
         free(map->_entries);
 
     map->_entries = new_entries;

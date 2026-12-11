@@ -461,11 +461,3 @@ void *vm_xmalloc(vm *vm, size_t size)
     vm_ensure_space(vm, actual_size);
     return vm_malloc_unchecked(vm, size);
 }
-
-// TODO: should we just get rid of this?
-void vm_free(vm *vm, void *p, size_t size)
-{
-    (void)vm;
-    (void)p;
-    (void)size;
-}

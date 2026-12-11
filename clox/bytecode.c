@@ -116,29 +116,16 @@ void bytecode_chunk_init(struct bytecode_chunk *chunk, bool vm_managed)
     chunk->is_vm_managed = vm_managed;
 }
 
-void bytecode_chunk_deinit(vm *vm, struct bytecode_chunk *chunk)
+void bytecode_chunk_deinit(struct bytecode_chunk *chunk)
 {
-    for (size_t i = 0; i < chunk->final_local_names_len; i++) {
-        char *name = chunk->final_local_names[i];
-        if (chunk->is_vm_managed)
-            vm_free(vm, name, strlen(name) + 1);
-        else
-            free(name);
-    }
-    if (chunk->is_vm_managed) {
-        vm_free(vm, chunk->final_local_names,
-                DYNAMIC_ARRAY_SIZE(chunk->final_local_names, chunk->final_local_names_cap));
-        vm_free(vm, chunk->instructions,
-                DYNAMIC_ARRAY_SIZE(chunk->instructions, chunk->instructions_cap));
-        vm_free(vm, chunk->offset_lines,
-                DYNAMIC_ARRAY_SIZE(chunk->offset_lines, chunk->offset_lines_cap));
-        vm_free(vm, chunk->constants, DYNAMIC_ARRAY_SIZE(chunk->constants, chunk->constants_cap));
-    } else {
-        free(chunk->final_local_names);
-        free(chunk->instructions);
-        free(chunk->offset_lines);
-        free(chunk->constants);
-    }
+    if (chunk->is_vm_managed)
+        return;
+    for (size_t i = 0; i < chunk->final_local_names_len; i++)
+        free(chunk->final_local_names[i]);
+    free(chunk->final_local_names);
+    free(chunk->instructions);
+    free(chunk->offset_lines);
+    free(chunk->constants);
     bytecode_chunk_init(chunk, chunk->is_vm_managed);
 }
 

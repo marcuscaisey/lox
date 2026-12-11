@@ -54,7 +54,7 @@ struct object_string {
 // Allocates and initialises a new string by making a copy of the first `len` bytes of `data`.
 struct object_string *object_string_copy(vm *vm, const char *data, size_t len);
 
-// Allocates and initialises a new string by taking ownership of `data` which must be
+// Allocates and initialises a new string by taking ownership of the VM managed `data` which must be
 // null-terminated.
 struct object_string *object_string_take(vm *vm, char *data, size_t len);
 
