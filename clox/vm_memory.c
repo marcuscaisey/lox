@@ -2,14 +2,11 @@
 #include "vm_memory.h"
 
 #include <sanitizer/asan_interface.h>
+#include <stdbool.h>
 #include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef DEBUG_TRACE_GC
-#include <stdio.h>
-#endif
 
 #include "bytecode.h"
 #include "dynamic_array.h"
@@ -19,7 +16,6 @@
 #include "value_map.h"
 #include "vm.h"
 #include "vm_internal.h"
-#include "vm_memory.h"
 
 // Alignment of all allocations handed out.
 #define ALLOCATION_ALIGNMENT _Alignof(max_align_t)

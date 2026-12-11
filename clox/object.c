@@ -3,9 +3,6 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef DEBUG_TRACE_GC
-#include <stdlib.h>
-#endif
 
 #include "bytecode.h"
 #include "dynamic_array.h"

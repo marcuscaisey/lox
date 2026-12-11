@@ -1,10 +1,8 @@
 #include "value.h"
 
 #include <float.h>
-#include <stdint.h>
-#include <string.h>
+#include <stddef.h>
 
-#include "hash.h"
 #include "object.h"
 #include "strings.h"
 
