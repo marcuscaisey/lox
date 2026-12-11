@@ -772,12 +772,11 @@ out_error:
 
 #ifdef DEBUG_PRINT_GC_STATS
 // Writes the byte amount `n` to `f` in a human readable form (i.e. `2048` becomes `2 KiB`).
-static void fpretty_print_bytes(FILE *f, int64_t n)
+static void fpretty_print_bytes(FILE *f, double n)
 {
     int power = 0;
-    double n_double = n;
-    while (n_double > 1024) {
-        n_double /= 1024;
+    while (n >= 1000) {
+        n /= 1024;
         power += 1;
     }
     const char *unit_prefix = "";
@@ -798,7 +797,7 @@ static void fpretty_print_bytes(FILE *f, int64_t n)
         unit_prefix = "Pi";
         break;
     }
-    fprintf(f, "%.2f %sB", n_double, unit_prefix);
+    fprintf(f, "%.2f %sB", n, unit_prefix);
 }
 #endif
 
@@ -822,8 +821,11 @@ bool vm_interpret(vm *vm, const char *source)
     fprintf(stderr, "Allocated: ");
     fpretty_print_bytes(stderr, vm->_gc_allocated_bytes);
     fprintf(stderr, "\n");
-    fprintf(stderr, "Copied: ");
+    fprintf(stderr, "Copied (total): ");
     fpretty_print_bytes(stderr, vm->_gc_copied_bytes);
+    fprintf(stderr, "\n");
+    fprintf(stderr, "Copied (per cycle): ");
+    fpretty_print_bytes(stderr, (double)vm->_gc_copied_bytes / vm->_gc_cycles);
     fprintf(stderr, "\n");
     fprintf(stderr, "Heap: ");
     fpretty_print_bytes(stderr, vm->_heap_end - vm->_heap_start);
