@@ -24,6 +24,9 @@ endif
 ifdef STRESS_GC
 	CFLAGS += -DDEBUG_STRESS_GC
 endif
+ifdef PRINT_GC_STATS
+	CFLAGS += -DDEBUG_PRINT_GC_STATS
+endif
 
 ifneq ($(strip $(ASAN) $(UBSAN) $(LSAN)),)
 	CFLAGS += -O1 -fno-omit-frame-pointer -fno-optimize-sibling-calls
@@ -81,7 +84,7 @@ objects: $(OBJECTS)
 
 compile_commands.json: Makefile $(SOURCES) $(HEADERS) $(BUILD_DIR)/.cflags
 	$(MAKE) clean DEBUG=1
-	bear -- $(MAKE) -k objects PRINT_BYTECODE=1 TRACE_EXECUTION=1 TRACE_GC=1
+	bear -- $(MAKE) -k objects PRINT_BYTECODE=1 TRACE_EXECUTION=1 TRACE_GC=1 PRINT_GC_STATS=1
 
 test/skipped_tests.txt:
 	@rm $@

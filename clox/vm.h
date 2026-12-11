@@ -33,34 +33,32 @@ line_number frame_last_instruction_line(const struct frame *frame);
 // Must be initialised with `vm_init()` before use and deinitialised with `vm_deinit()` after use.
 struct vm {
     // Internal fields below, do not use.
-    unsigned char *_heap_start; // Pointer to the start of the VM managed memory region
-    // Pointer to the address just after the end of the VM managed memory region
-    unsigned char *_heap_end;
-    // Pointer to the start of the from-space region of VM managed memory
-    unsigned char *_from_space_start;
-    // Pointer to the start of the to-space region of VM managed memory
-    unsigned char *_to_space_start;
-    // Pointer to the address just after the end of the to-space region of VM managed memory
-    unsigned char *_to_space_end;
-    // Pointer into the to-space region of VM managed memory where the next allocation will start
-    unsigned char *_free_space_start;
+    unsigned char *_heap_start; // Pointer to the start of the heap
+    unsigned char *_heap_end; // Pointer to the address just after the end of the heap
+    unsigned char *_from_space_start; // Pointer to the start of the from-space
+    unsigned char *_to_space_start; // Pointer to the start of the to-space
+    unsigned char *_to_space_end; // Pointer to the address just after the end of the to-space
+    unsigned char *_free_space_start; // Location in the to-space where the next allocation will start
     // Stack of objects in the to-space which haven't had their references copied over
     struct object **_grey_objects;
     size_t _grey_objects_len; // Number of grey objects
     size_t _grey_objects_cap; // Number of grey objects space has been allocated for
-    // Stack of strings that can't be garbage collected (see `vm_push_root_string()`)
-    struct _root_string *_root_strings;
+    struct _root_string *_root_strings; // Stack of strings that can't be garbage collected
     size_t _root_strings_len; // Number of root strings
     size_t _root_strings_cap; // Number of root strings space has been allocated for
-    // Stack of objects that can't be garbage collected (see `vm_push_root_object()`)
-    struct object **_root_objects;
+    struct object **_root_objects; // Stack of objects that can't be garbage collected
     size_t _root_objects_len; // Number of root objects
     size_t _root_objects_cap; // Number of root objects space has been allocated for
-    // Stack of chunks whose owned data and constant objects can't be garbage collected (see
-    // `vm_push_root_chunk()`)
+    // Stack of chunks whose owned data and constant objects can't be garbage collected
     struct bytecode_chunk **_root_chunks;
-    size_t _root_chunks_len; // Number of root objects
-    size_t _root_chunks_cap; // Number of root objects space has been allocated for
+    size_t _root_chunks_len; // Number of root chunks
+    size_t _root_chunks_cap; // Number of root chunks space has been allocated for
+#ifdef DEBUG_PRINT_GC_STATS
+    int64_t _gc_allocated_bytes; // Total number of bytes that have been allocated via `vm_xmalloc()`
+    // Total number of bytes that have been copied from the from-space to the to-space
+    int64_t _gc_copied_bytes;
+    int64_t _gc_cycles; // Total number of GC cycles that have run
+#endif
     struct frame *_frames; // Stack of frames for active bytecode executions
     size_t _frames_len; // Number of active frames
     size_t _frames_cap; // Number of actives frames space has been allocated for

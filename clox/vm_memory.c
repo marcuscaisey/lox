@@ -391,14 +391,20 @@ static void vm_collect_garbage(vm *vm)
     vm_copy_live_data(vm);
     ASAN_POISON_MEMORY_REGION(vm->_from_space_start, (vm->_heap_end - vm->_heap_start) / 2);
 
-#ifdef DEBUG_TRACE_GC
-    fprintf(stderr, "GC: finished cycle, ");
+#if defined(DEBUG_TRACE_GC) || defined(DEBUG_PRINT_GC_STATS)
     size_t allocated_bytes = vm->_free_space_start - vm->_to_space_start;
+#endif
+#ifdef DEBUG_TRACE_GC
     size_t collected_bytes = prev_allocated_bytes - allocated_bytes;
+    fprintf(stderr, "GC: finished cycle, ");
     fprintf(stderr, "collected %zu bytes", collected_bytes);
     if (collected_bytes > 0)
         fprintf(stderr, " (from %zu to %zu)", prev_allocated_bytes, allocated_bytes);
     fprintf(stderr, "\n");
+#endif
+#ifdef DEBUG_PRINT_GC_STATS
+    vm->_gc_copied_bytes += allocated_bytes;
+    vm->_gc_cycles++;
 #endif
 }
 
@@ -458,6 +464,9 @@ static void vm_ensure_space(vm *vm, size_t size)
 void *vm_xmalloc(vm *vm, size_t size)
 {
     size_t actual_size = vm_allocation_size(size);
+#ifdef DEBUG_PRINT_GC_STATS
+    vm->_gc_allocated_bytes += actual_size;
+#endif
     vm_ensure_space(vm, actual_size);
     return vm_malloc_unchecked(vm, size);
 }

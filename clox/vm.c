@@ -1,5 +1,6 @@
 #include "vm.h"
 
+#include <inttypes.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -58,6 +59,11 @@ void vm_init(vm *vm)
     vm->_root_chunks = NULL;
     vm->_root_chunks_len = 0;
     vm->_root_chunks_cap = 0;
+#ifdef DEBUG_PRINT_GC_STATS
+    vm->_gc_allocated_bytes = 0;
+    vm->_gc_copied_bytes = 0;
+    vm->_gc_cycles = 0;
+#endif
     vm->_frames = NULL;
     vm->_frames_len = 0;
     vm->_frames_cap = 0;
@@ -763,6 +769,38 @@ out_error:
     return false;
 }
 
+#ifdef DEBUG_PRINT_GC_STATS
+// Writes the byte amount `n` to `f` in a human readable form (i.e. `2048` becomes `2 KiB`).
+static void fpretty_print_bytes(FILE *f, int64_t n)
+{
+    int power = 0;
+    double n_double = n;
+    while (n_double > 1024) {
+        n_double /= 1024;
+        power += 1;
+    }
+    const char *unit_prefix = "";
+    switch (power) {
+    case 1:
+        unit_prefix = "Ki";
+        break;
+    case 2:
+        unit_prefix = "Mi";
+        break;
+    case 3:
+        unit_prefix = "Gi";
+        break;
+    case 4:
+        unit_prefix = "Ti";
+        break;
+    case 5:
+        unit_prefix = "Pi";
+        break;
+    }
+    fprintf(f, "%.2f %sB", n_double, unit_prefix);
+}
+#endif
+
 bool vm_interpret(vm *vm, const char *source)
 {
     bool success = true;
@@ -776,6 +814,20 @@ bool vm_interpret(vm *vm, const char *source)
     }
 
     success = vm_execute(vm, &chunk, source);
+
+#ifdef DEBUG_PRINT_GC_STATS
+    fprintf(stderr, "== GC Stats ==\n");
+    fprintf(stderr, "Allocated: ");
+    fpretty_print_bytes(stderr, vm->_gc_allocated_bytes);
+    fprintf(stderr, "\n");
+    fprintf(stderr, "Copied: ");
+    fpretty_print_bytes(stderr, vm->_gc_copied_bytes);
+    fprintf(stderr, "\n");
+    fprintf(stderr, "Heap: ");
+    fpretty_print_bytes(stderr, vm->_heap_end - vm->_heap_start);
+    fprintf(stderr, "\n");
+    fprintf(stderr, "Cycles: %" PRIi64 "\n", vm->_gc_cycles);
+#endif
 
 out_chunk_deinit:
     bytecode_chunk_deinit(&chunk);
