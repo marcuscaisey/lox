@@ -461,6 +461,7 @@ void *vm_xmalloc(vm *vm, size_t size)
 {
     size_t actual_size = vm_allocation_size(size);
 #ifdef DEBUG_PRINT_GC_STATS
+    vm->_gc_allocations++;
     vm->_gc_allocated_bytes += actual_size;
 #endif
     vm_ensure_space(vm, actual_size);

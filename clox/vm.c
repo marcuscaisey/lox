@@ -60,6 +60,7 @@ void vm_init(vm *vm)
     vm->_root_chunks_len = 0;
     vm->_root_chunks_cap = 0;
 #ifdef DEBUG_PRINT_GC_STATS
+    vm->_gc_allocations = 0;
     vm->_gc_allocated_bytes = 0;
     vm->_gc_copied_bytes = 0;
     vm->_gc_cycles = 0;
@@ -817,6 +818,7 @@ bool vm_interpret(vm *vm, const char *source)
 
 #ifdef DEBUG_PRINT_GC_STATS
     fprintf(stderr, "== GC Stats ==\n");
+    fprintf(stderr, "Allocations: %" PRIi64 "\n", vm->_gc_allocations);
     fprintf(stderr, "Allocated: ");
     fpretty_print_bytes(stderr, vm->_gc_allocated_bytes);
     fprintf(stderr, "\n");

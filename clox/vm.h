@@ -54,6 +54,7 @@ struct vm {
     size_t _root_chunks_len; // Number of root chunks
     size_t _root_chunks_cap; // Number of root chunks space has been allocated for
 #ifdef DEBUG_PRINT_GC_STATS
+    int64_t _gc_allocations; // Total number of allocations made via `vm_xmalloc()`
     int64_t _gc_allocated_bytes; // Total number of bytes that have been allocated via `vm_xmalloc()`
     // Total number of bytes that have been copied from the from-space to the to-space
     int64_t _gc_copied_bytes;
