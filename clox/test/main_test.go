@@ -2,6 +2,8 @@ package main_test
 
 import (
 	_ "embed"
+	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +13,21 @@ import (
 	"github.com/marcuscaisey/lox/test/loxtest"
 )
 
+var (
+	sanitize = flag.Bool("sanitize", false, "builds clox with AddressSanitizer and UndefinedBehaviorSanitizer enabled")
+	stressGC = flag.Bool("stress-gc", false, "builds clox so a GC cycle runs before every allocation (implies -sanitize)")
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if *stressGC {
+		*sanitize = true
+	}
+	os.Exit(m.Run())
+}
+
 func TestClox(t *testing.T) {
+	fmt.Println(*sanitize, *stressGC)
 	// We stat all of cloxes sources so that they'll be tracked by go test.
 	//
 	// Since clox is not written in Go, its sources are not tracked by go test. This means that when
@@ -91,11 +107,18 @@ func shouldSkipTest(name string) bool {
 
 // mustBuildClox build clox and returns the path to it.
 func mustBuildClox(t *testing.T) string {
-	cmd := exec.CommandContext(t.Context(), "make", "-C", "..",
-		"ASAN=1",
-		"UBSAN=1",
-		"STRESS_GC=1",
-	)
+	args := []string{"-C", ".."}
+	var buildOpts []string
+	if *sanitize {
+		buildOpts = append(buildOpts, "ASAN=1", "UBSAN=1")
+	}
+	if *stressGC {
+		buildOpts = append(buildOpts, "STRESS_GC=1")
+	}
+	t.Logf("clox build options: %s", buildOpts)
+	args = append(args, buildOpts...)
+	cmd := exec.CommandContext(t.Context(), "make", args...)
+
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("building clox: %s: %v\nOutput:\n%s\n", cmd.String(), err, string(output))

@@ -50,6 +50,15 @@ go test ./loxfmt
 go test ./loxlint
 ```
 
+The clox test binary accepts some flags to control how clox is built:
+
+```sh
+# Builds clox with AddressSanitizer and UndefinedBehaviorSanitizer enabled
+go test ./clox/test -sanitize
+# Builds clox so a GC cycle runs before every allocation (implies -sanitize)
+go test ./clox/test -stress-gc
+```
+
 Run a specific test:
 
 ```sh
