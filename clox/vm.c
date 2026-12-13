@@ -76,7 +76,7 @@ void vm_init(vm *vm)
     vm->_globals_len = 0;
     vm->_globals_cap = 0;
     vm->_open_upvalues = NULL;
-    vm->_final_local_name_indexes = NULL;
+    vm->_final_local_names = NULL;
 
     // Define built-in functions
     DYNAMIC_ARRAY_GROW(vm->_globals, vm->_globals_cap, builtin_functions_len);
@@ -103,7 +103,9 @@ void vm_deinit(vm *vm)
     for (size_t i = 0; i < vm->_globals_len; i++)
         global_deinit(&vm->_globals[i]);
     free(vm->_globals);
-    free(vm->_final_local_name_indexes);
+    for (size_t i = 0; i < vm->_stack_cap; i++)
+        free(vm->_final_local_names[i]);
+    free(vm->_final_local_names);
 }
 
 // Ensures that there's enough space in the value stack so that it can hold `n` elements by
@@ -115,7 +117,9 @@ static void vm_stack_grow(vm *vm, size_t n)
         size_t current_stack_depth = vm->_stack_top - vm->_stack;
         size_t stack_size = DYNAMIC_ARRAY_SIZE(vm->_stack, n);
         vm->_stack = xrealloc(vm->_stack, stack_size);
-        vm->_final_local_name_indexes = xrealloc(vm->_final_local_name_indexes, stack_size);
+        vm->_final_local_names = xrealloc(vm->_final_local_names, stack_size);
+        for (size_t i = vm->_stack_cap; i < n; i++)
+            vm->_final_local_names[i] = NULL;
         vm->_stack_cap = n;
         vm->_stack_top = vm->_stack + current_stack_depth;
     }
@@ -367,10 +371,10 @@ static bool vm_execute(vm *vm, struct bytecode_chunk *chunk, const char *source)
         case OP_SET_UPVALUE: {
             upvalue_index index = bytecode_read_upvalue_index(&frame->_ip);
             struct object_upvalue *upvalue = frame->_closure->upvalues[index];
-            bool is_final = upvalue->final_local_name != NULL;
+            const char *name = object_upvalue_final_local_name(vm, upvalue);
+            bool is_final = name != NULL;
             if (is_final) {
-                vm_report_errorf(vm, source, "final variable '%s' can't be reassigned",
-                                 upvalue->final_local_name);
+                vm_report_errorf(vm, source, "final variable '%s' can't be reassigned", name);
                 goto out_error;
             }
             value value = vm_stack_peek(vm, 0);
@@ -380,14 +384,15 @@ static bool vm_execute(vm *vm, struct bytecode_chunk *chunk, const char *source)
 
         case OP_DEFINE_LOCAL: {
             stack_index top_stack_index = vm->_stack_top - vm->_stack - 1;
-            vm->_final_local_name_indexes[top_stack_index] = -1;
+            vm->_final_local_names[top_stack_index] = NULL;
             break;
         }
 
         case OP_DEFINE_LOCAL_FINAL: {
             stack_index top_stack_index = vm->_stack_top - vm->_stack - 1;
             final_local_name_index name_index = bytecode_read_final_local_name_index(&frame->_ip);
-            vm->_final_local_name_indexes[top_stack_index] = name_index;
+            char *name = frame->_chunk->final_local_names[name_index];
+            vm->_final_local_names[top_stack_index] = xstrdup(name);
             break;
         }
 
@@ -401,10 +406,9 @@ static bool vm_execute(vm *vm, struct bytecode_chunk *chunk, const char *source)
         case OP_SET_LOCAL: {
             stack_index stack_index = bytecode_read_stack_index(&frame->_ip);
             size_t vm_stack_index = frame_vm_stack_index(frame, stack_index);
-            final_local_name_index name_index = vm->_final_local_name_indexes[vm_stack_index];
-            bool is_final = name_index >= 0;
+            const char *name = vm->_final_local_names[vm_stack_index];
+            bool is_final = name != NULL;
             if (is_final) {
-                const char *name = frame->_chunk->final_local_names[name_index];
                 vm_report_errorf(vm, source, "final variable '%s' can't be reassigned", name);
                 goto out_error;
             }
@@ -693,7 +697,7 @@ static bool vm_execute(vm *vm, struct bytecode_chunk *chunk, const char *source)
             // Mark arguments as local variables
             stack_index top_stack_index = vm->_stack_top - vm->_stack - 1;
             for (argument_count i = 0; i < arg_count; i++)
-                vm->_final_local_name_indexes[top_stack_index - i] = -1;
+                vm->_final_local_names[top_stack_index - i] = NULL;
 
             break;
         }
@@ -720,13 +724,8 @@ static bool vm_execute(vm *vm, struct bytecode_chunk *chunk, const char *source)
                     while (*next_ptr != NULL && (*next_ptr)->vm_stack_index > vm_stack_index)
                         next_ptr = &(*next_ptr)->next;
                     if (*next_ptr == NULL || (*next_ptr)->vm_stack_index != vm_stack_index) {
-                        final_local_name_index name_index =
-                            vm->_final_local_name_indexes[vm_stack_index];
-                        const char *final_local_name = NULL;
-                        if (name_index >= 0)
-                            final_local_name = frame->_chunk->final_local_names[name_index];
                         struct object_upvalue *upvalue =
-                            object_upvalue_new_open(vm, vm_stack_index, final_local_name);
+                            object_upvalue_new_open(vm, vm_stack_index);
                         upvalue->next = *next_ptr;
                         *next_ptr = upvalue;
                     }

@@ -221,8 +221,7 @@ struct object_closure *value_as_closure(value value)
     return (struct object_closure *)value_as_object(value);
 }
 
-struct object_upvalue *object_upvalue_new_open(vm *vm, size_t vm_stack_index,
-                                               const char *final_local_name)
+struct object_upvalue *object_upvalue_new_open(vm *vm, size_t vm_stack_index)
 {
     struct object_upvalue *upvalue = OBJECT_NEW(vm, object_upvalue, OBJECT_UPVALUE);
     upvalue->next = NULL;
@@ -231,22 +230,15 @@ struct object_upvalue *object_upvalue_new_open(vm *vm, size_t vm_stack_index,
     upvalue->value = none_value;
     upvalue->final_local_name = NULL;
     LOG_OBJECT_ALLOCATION(upvalue);
-    if (final_local_name != NULL) {
-        vm_push_root_object(vm, (struct object *)upvalue);
-        char *final_local_name_copy = vm_xstrdup(vm, final_local_name);
-        GC_LOG("allocated %s final local name | addr=%p size=%zuB",
-               object_type_string(OBJECT_UPVALUE), (void *)final_local_name_copy,
-               vm_allocation_size(strlen(final_local_name) + 1));
-        upvalue = (struct object_upvalue *)vm_pop_root_object(vm);
-        upvalue->final_local_name = final_local_name_copy;
-    }
     return upvalue;
 }
 
-void object_upvalue_close(const vm *vm, struct object_upvalue *upvalue)
+void object_upvalue_close(vm *vm, struct object_upvalue *upvalue)
 {
     upvalue->is_open = false;
     upvalue->value = vm->_stack[upvalue->vm_stack_index];
+    const char *final_local_name = vm->_final_local_names[upvalue->vm_stack_index];
+    upvalue->final_local_name = final_local_name != NULL ? vm_xstrdup(vm, final_local_name) : NULL;
 }
 
 value object_upvalue_read(const vm *vm, struct object_upvalue *upvalue)
@@ -263,6 +255,12 @@ void object_upvalue_write(vm *vm, struct object_upvalue *upvalue, value value)
         vm->_stack[upvalue->vm_stack_index] = value;
     else
         upvalue->value = value;
+}
+
+const char *object_upvalue_final_local_name(vm *vm, struct object_upvalue *upvalue)
+{
+    return upvalue->is_open ? vm->_final_local_names[upvalue->vm_stack_index] :
+                              upvalue->final_local_name;
 }
 
 struct object_native_function *object_native_function_new(vm *vm, const char *name, size_t name_len,

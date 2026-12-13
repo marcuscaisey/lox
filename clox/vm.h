@@ -79,10 +79,10 @@ struct vm {
     // The list is sorted in descending VM stack index order.
     struct object_upvalue *_open_upvalues;
     // Array where each element stores whether the local variable (if any) at the same index in the
-    // value stack is a final variable. If it is, then the element is the index of the variable
-    // name in the current frame's chunk. Otherwise, the element is `-1`.
+    // value stack is a final variable. If it is, then the element is the name of the variable.
+    // Otherwise, the element is `NULL`.
     // The size of this array mirrors the value stack.
-    final_local_name_index *_final_local_name_indexes;
+    char **_final_local_names;
 };
 
 // Initialises `vm` for use.
