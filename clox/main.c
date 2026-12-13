@@ -94,3 +94,17 @@ int main(int argc, char *argv[])
         return 2;
     }
 }
+
+#ifdef CLOX_ASAN_DEFAULTS
+__attribute__((used)) const char *__asan_default_options(void)
+{
+    return CLOX_ASAN_DEFAULTS;
+}
+#endif
+
+#ifdef CLOX_UBSAN_DEFAULTS
+__attribute__((used)) const char *__ubsan_default_options(void)
+{
+    return CLOX_UBSAN_DEFAULTS;
+}
+#endif

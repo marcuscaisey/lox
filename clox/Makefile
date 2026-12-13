@@ -25,12 +25,14 @@ ifdef STRESS_GC
 	CFLAGS += -DDEBUG_STRESS_GC
 endif
 
+ASAN_DEFAULTS :=
 ifdef ASAN
-	CFLAGS += -O1 -fsanitize=address -fno-omit-frame-pointer -fno-optimize-sibling-calls
+	CFLAGS += -O1 -fsanitize=address -fno-omit-frame-pointer -fno-optimize-sibling-calls '-DCLOX_ASAN_DEFAULTS="$(ASAN_DEFAULTS)"'
 	DEBUG_SYMBOLS := 1
 endif
+UBSAN_DEFAULTS := print_stacktrace=1
 ifdef UBSAN
-	CFLAGS += -fsanitize=undefined -fno-sanitize-recover=undefined
+	CFLAGS += -fsanitize=undefined -fno-sanitize-recover=undefined -fno-sanitize-merge '-DCLOX_UBSAN_DEFAULTS="$(UBSAN_DEFAULTS)"'
 endif
 ifdef DEBUG_SYMBOLS
 	CFLAGS += -g
