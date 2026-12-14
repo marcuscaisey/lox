@@ -7,6 +7,31 @@ on:
     branches: ["master"]
 
 jobs:
+  test-clox:
+    name: Test clox (${{ matrix.flavour }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavour: regular
+            flag: ""
+          - flavour: sanitize
+            flag: -sanitize
+          - flavour: stress-gc
+            flag: -stress-gc
+    steps:
+      - name: Checkout commit
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test
+        env:
+          CC: clang
+        run: go test ./clox/test ${{ matrix.flag }}
+
   test-golox:
     name: Test golox
     runs-on: ubuntu-latest
