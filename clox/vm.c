@@ -94,6 +94,7 @@ void vm_init(vm *vm)
 void vm_deinit(vm *vm)
 {
     free(vm->_heap_start);
+    free(vm->_grey_objects);
     free(vm->_root_strings);
     free(vm->_root_objects);
     free(vm->_root_chunks);
