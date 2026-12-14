@@ -27,6 +27,7 @@ endif
 
 ifneq ($(strip $(ASAN) $(UBSAN) $(LSAN)),)
 	CFLAGS += -O1 -fno-omit-frame-pointer -fno-optimize-sibling-calls
+	DEBUG_SYMBOLS := 1
 endif
 ASAN_DEFAULTS :=
 ifdef LSAN
