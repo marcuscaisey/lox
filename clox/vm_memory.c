@@ -407,8 +407,11 @@ static void vm_collect_garbage(vm *vm)
 // Number of bytes that will initially be allocated for the heap.
 static const int initial_heap_size = 2 * 1024 * 1024;
 
-// The factor that the heap's size is grown by when an allocation is requested which won't fit.
-static const int heap_growth_factor = 2;
+// Maximum proportion of the to-space which is allowed to be taken up by copied data after a GC
+// cycle. If this threshold is crossed, the heap will be grown to a size which satisfies it again.
+static const double max_copied_proportion = 0.5;
+
+static const int heap_growth_factor = 2; // The factor that the heap's size is grown by each time
 
 // Ensures that there's enough space in the to-space for an allocation of `size` bytes.
 // If there's not enough space, then a garbage collection cycle is run.
@@ -425,14 +428,18 @@ static void vm_ensure_space(vm *vm, size_t size)
     if (vm->_heap_start != NULL) {
         vm_collect_garbage(vm);
         remaining_space = vm->_to_space_end - vm->_free_space_start;
-        if (size <= remaining_space)
+        double live_size = vm->_free_space_start - vm->_to_space_start;
+        double to_space_size = vm->_to_space_end - vm->_to_space_start;
+        if (size <= remaining_space && live_size / to_space_size <= max_copied_proportion)
             return;
     }
 
-    size_t current_heap_size = vm->_heap_end - vm->_heap_start;
     size_t live_size = vm->_free_space_start - vm->_to_space_start;
+    size_t current_heap_size = vm->_heap_end - vm->_heap_start;
     size_t target_heap_size = current_heap_size > 0 ? current_heap_size : initial_heap_size;
-    while (target_heap_size / 2 < live_size + size)
+    size_t target_to_space_size;
+    while ((target_to_space_size = target_heap_size / 2) < live_size + size ||
+           (double)live_size / target_to_space_size > max_copied_proportion)
         target_heap_size *= heap_growth_factor;
     // Pad so that we can divide it into two equally sized regions which are a multiple of the
     // allocation alignment
