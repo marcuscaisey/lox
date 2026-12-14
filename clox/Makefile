@@ -1,7 +1,7 @@
 .PHONY: clean objects FORCE test/skipped_tests.txt iwyu
 
 BASE_BUILD_DIR := build
-CFLAGS := -std=c11 -Wall -Wextra -Wpedantic -Werror
+CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic -Werror
 
 ifdef DEBUG
 	BUILD_DIR := $(BASE_BUILD_DIR)/debug
