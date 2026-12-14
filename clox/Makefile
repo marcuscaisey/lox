@@ -25,10 +25,14 @@ ifdef STRESS_GC
 	CFLAGS += -DDEBUG_STRESS_GC
 endif
 
-ifneq ($(strip $(ASAN) $(UBSAN)),)
+ifneq ($(strip $(ASAN) $(UBSAN) $(LSAN)),)
 	CFLAGS += -O1 -fno-omit-frame-pointer -fno-optimize-sibling-calls
 endif
 ASAN_DEFAULTS :=
+ifdef LSAN
+	ASAN := 1
+	ASAN_DEFAULTS := detect_leaks=1
+endif
 ifdef ASAN
 	CFLAGS += -O1 -fsanitize=address '-DCLOX_ASAN_DEFAULTS="$(ASAN_DEFAULTS)"'
 endif

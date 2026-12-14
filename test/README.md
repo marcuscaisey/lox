@@ -53,7 +53,7 @@ go test ./loxlint
 The clox test binary accepts some flags to control how clox is built:
 
 ```sh
-# Builds clox with AddressSanitizer and UndefinedBehaviorSanitizer enabled
+# Builds clox with AddressSanitizer, UndefinedBehaviorSanitizer, and LeakSanitizer enabled
 go test ./clox/test -sanitize
 # Builds clox so a GC cycle runs before every allocation (implies -sanitize)
 go test ./clox/test -stress-gc

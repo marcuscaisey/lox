@@ -14,7 +14,7 @@ import (
 )
 
 var (
-	sanitize = flag.Bool("sanitize", false, "builds clox with AddressSanitizer and UndefinedBehaviorSanitizer enabled")
+	sanitize = flag.Bool("sanitize", false, "builds clox with AddressSanitizer, UndefinedBehaviorSanitizer, and LeakSanitizer enabled")
 	stressGC = flag.Bool("stress-gc", false, "builds clox so a GC cycle runs before every allocation (implies -sanitize)")
 )
 
@@ -110,7 +110,7 @@ func mustBuildClox(t *testing.T) string {
 	args := []string{"-C", ".."}
 	var buildOpts []string
 	if *sanitize {
-		buildOpts = append(buildOpts, "ASAN=1", "UBSAN=1")
+		buildOpts = append(buildOpts, "ASAN=1", "UBSAN=1", "LSAN=1")
 	}
 	if *stressGC {
 		buildOpts = append(buildOpts, "STRESS_GC=1")
