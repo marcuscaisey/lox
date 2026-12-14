@@ -3,7 +3,6 @@ package main_test
 import (
 	_ "embed"
 	"flag"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +26,6 @@ func TestMain(m *testing.M) {
 }
 
 func TestClox(t *testing.T) {
-	fmt.Println(*sanitize, *stressGC)
 	// We stat all of cloxes sources so that they'll be tracked by go test.
 	//
 	// Since clox is not written in Go, its sources are not tracked by go test. This means that when
