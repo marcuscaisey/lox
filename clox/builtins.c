@@ -95,6 +95,7 @@ value builtin_string(vm *vm, value *args, char **error_msg)
     value value = args[0];
     char *data = value_string(value);
     struct object_string *result = object_string_copy(vm, data, strlen(data));
+    free(data);
     return string_value(result);
 }
 
