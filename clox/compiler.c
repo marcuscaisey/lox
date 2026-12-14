@@ -332,6 +332,7 @@ static void compiler_deinit(compiler *compiler)
 {
     map_deinit(compiler->_vm, &compiler->_constant_indexes);
     free(compiler->_locals);
+    free(compiler->_upvalue_sources);
     if (compiler->_in_loop) {
         free(compiler->_loop_state.break_stmts);
         free(compiler->_loop_state.continue_stmts);
