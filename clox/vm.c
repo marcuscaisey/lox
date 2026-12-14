@@ -89,6 +89,7 @@ void vm_deinit(vm *vm)
         object_free(vm, object);
         object = next;
     }
+    free(vm->_frames);
     free(vm->_stack);
     map_deinit(vm, &vm->_strings);
     for (size_t i = 0; i < vm->_globals_len; i++)
