@@ -62,7 +62,7 @@ OBJECTS := $(addprefix $(BUILD_DIR)/, $(patsubst %.c, %.o, $(SOURCES)))
 
 $(BUILD_DIR)/clox: $(OBJECTS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $^ -lm -o $@
 
 HEADERS := $(wildcard *.h)
 
