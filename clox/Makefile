@@ -46,7 +46,6 @@ ifdef UBSAN
 endif
 ifdef DEBUG_SYMBOLS
 	CFLAGS += -g
-	LINK_FLAGS = -Wl,-object_path_lto,$(BUILD_DIR)/lto.o
 endif
 
 
@@ -63,7 +62,7 @@ OBJECTS := $(addprefix $(BUILD_DIR)/, $(patsubst %.c, %.o, $(SOURCES)))
 
 $(BUILD_DIR)/clox: $(OBJECTS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(LINK_FLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $^ -o $@
 
 HEADERS := $(wildcard *.h)
 
